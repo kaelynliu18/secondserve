@@ -22,8 +22,8 @@ RESULTS_MD = REPO_ROOT / "RESULTS.md"
 
 NOT_MEASURED = "not yet measured"
 
-# Scoreboard rows from KICKOFF.md section 6. Changing a row's meaning is a scope
-# decision: ask before editing.
+# Scoreboard rows: 1 to 7 from KICKOFF.md section 6, 8 and 9 added for M3 (decision 011).
+# Changing a row's meaning is a scope decision: ask before editing.
 ROWS: dict[int, str] = {
     1: "Kinematics error vs ground truth, public high-speed sports dataset",
     2: "Ablation: joint-angle error with and without the physics tracker",
@@ -32,6 +32,8 @@ ROWS: dict[int, str] = {
     5: "Ranking stability across same-day captures",
     6: "Sign accuracy on known-answer technique changes",
     7: "Top-pick agreement with blind expert annotation vs generic checklist",
+    8: "Simulated tracking error vs kinematic reference, public serve and pitch",
+    9: "Simulated racket-head speed at contact vs kinematic reference",
 }
 
 _FIELDS = ("row", "metric", "dataset", "value", "unit", "commit", "dirty", "date", "notes")

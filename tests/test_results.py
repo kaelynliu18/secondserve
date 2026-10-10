@@ -22,7 +22,7 @@ def test_empty_scoreboard_lists_every_row_as_not_measured(tmp_path: Path) -> Non
     text = res.render_markdown(res.load_results(tmp_path))
     for row, name in res.ROWS.items():
         assert f"| {row} | {name} | | | {res.NOT_MEASURED} |" in text
-    assert text.count(res.NOT_MEASURED) == len(res.ROWS) == 7
+    assert text.count(res.NOT_MEASURED) == len(res.ROWS) == 9
 
 
 def test_result_fills_its_row_only(tmp_path: Path) -> None:
@@ -34,7 +34,7 @@ def test_result_fills_its_row_only(tmp_path: Path) -> None:
     assert "2.5 m/s" in row3[0]
     assert "abc1234" in row3[0]
     assert res.NOT_MEASURED not in row3[0]
-    assert text.count(res.NOT_MEASURED) == 6
+    assert text.count(res.NOT_MEASURED) == len(res.ROWS) - 1
 
 
 def test_dirty_result_is_marked(tmp_path: Path) -> None:
@@ -56,7 +56,7 @@ def test_render_is_deterministic(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "change, message",
     [
-        ({"row": 8}, "row must be one of"),
+        ({"row": 10}, "row must be one of"),
         ({"row": True}, "row must be one of"),
         ({"value": "fast"}, "finite number"),
         ({"value": float("nan")}, "finite number"),

@@ -11,3 +11,5 @@
 | 5 | Ranking stability across same-day captures | | | not yet measured | | | |
 | 6 | Sign accuracy on known-answer technique changes | | | not yet measured | | | |
 | 7 | Top-pick agreement with blind expert annotation vs generic checklist | | | not yet measured | | | |
+| 8 | Simulated tracking error vs kinematic reference, public serve and pitch | | | not yet measured | | | |
+| 9 | Simulated racket-head speed at contact vs kinematic reference | | | not yet measured | | | |
