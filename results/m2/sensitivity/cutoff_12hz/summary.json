@@ -4,7 +4,7 @@
   "cutoff_hz": 12.0,
   "primary_protocol": false,
   "target_fraction_bw": 0.1,
-  "commit": "7ecd111",
+  "commit": "0424dcc",
   "dirty": true,
   "windup": {
     "median_rms": 0.2423,
