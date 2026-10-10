@@ -2,8 +2,9 @@
   "pitches": 101,
   "split_hz": 4.0,
   "cutoff_hz": 20.0,
-  "commit": "8999f86",
+  "commit": "6472d1b",
   "dirty": false,
+  "method": "direct",
   "windup": {
     "rms_total": 0.331,
     "rms_slow": 0.141,
@@ -32,13 +33,13 @@
     }
   },
   "delivery": {
-    "rms_total": 1.381,
-    "rms_slow": 0.3,
-    "rms_fast": 1.209,
+    "rms_total": 1.379,
+    "rms_slow": 0.299,
+    "rms_fast": 1.208,
     "rms_fast_fwd": 0.729,
-    "rms_fast_up": 0.907,
-    "mean_fwd": 0.074,
-    "mean_up": -0.272,
+    "rms_fast_up": 0.905,
+    "mean_fwd": 0.073,
+    "mean_up": -0.271,
     "rms_total_direct": 0.919,
     "segments_fast": {
       "torso": 0.477,
@@ -69,8 +70,8 @@
     "torso_com_up_3cm_d_fwd": 0.0282,
     "torso_com_down_3cm_d_up": 0.0196,
     "torso_com_down_3cm_d_fwd": -0.0282,
-    "arm_mass_+20pct_from_torso_d_up": -0.0215,
-    "arm_mass_+20pct_from_torso_d_fwd": 0.0823
+    "arm_mass_+20pct_from_torso_d_up": -0.0209,
+    "arm_mass_+20pct_from_torso_d_fwd": 0.082
   },
   "sensitivity_pitches": 26
 }

@@ -5,8 +5,8 @@
   "primary_protocol": true,
   "method": "direct",
   "target_fraction_bw": 0.1,
-  "commit": "3647a87",
-  "dirty": true,
+  "commit": "6472d1b",
+  "dirty": false,
   "windup": {
     "median_rms": 0.3114,
     "p10_rms": 0.1889,
