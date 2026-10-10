@@ -5,7 +5,7 @@ from __future__ import annotations
 import mujoco
 import numpy as np
 
-from secondserve.athlete.mjcf import to_mjcf
+from secondserve.athlete.mjcf import BALL_JOINTS, to_mjcf
 from secondserve.athlete.segments import TREE
 from secondserve.kinematics.ik import fit_ik
 from tests.test_body_model import _toy_segments
@@ -44,6 +44,10 @@ def _random_qpos(m: mujoco.MjModel, n: int, seed: int) -> np.ndarray:
     q[:, 3] = np.cos(ang / 2)
     q[:, 4:7] = np.sin(ang / 2)[:, None] * ax / np.linalg.norm(ax, axis=1, keepdims=True)
     q[:, 7:] = rng.uniform(-0.6, 0.6, (n, m.nq - 7))
+    for j in BALL_JOINTS:
+        adr = m.joint(j).qposadr[0]
+        v = rng.normal(size=(n, 4))
+        q[:, adr : adr + 4] = v / np.linalg.norm(v, axis=1, keepdims=True)
     return q
 
 
@@ -52,13 +56,26 @@ def test_ik_recovers_known_pose_from_perturbed_start() -> None:
     truth = _random_qpos(m, 5, seed=3)
     start = truth.copy()
     start[:, :3] += 0.03
-    start[:, 7:] += np.random.default_rng(4).normal(0, 0.15, start[:, 7:].shape)
+    hinge = [
+        m.jnt_qposadr[j] for j in range(m.njnt) if m.jnt_type[j] == mujoco.mjtJoint.mjJNT_HINGE
+    ]
+    start[:, hinge] += np.random.default_rng(4).normal(0, 0.15, (len(start), len(hinge)))
+    for j in BALL_JOINTS:  # rotate each shoulder start by about 0.2 rad
+        dv = np.zeros(m.nv)
+        dof = m.joint(j).dofadr[0]
+        dv[dof : dof + 3] = [0.12, -0.1, 0.1]
+        for row in start:
+            mujoco.mj_integratePos(m, row, dv, 1.0)
     # Prior weight 0: the prior target is the wrong start, so only markers should decide.
     fit = fit_ik(m, _markers(m, truth), NAMES, start, prior_weight=0.0)
     observed = [m.jnt_qposadr[m.joint(f"{j}_{a}").id] for _, p, j in TREE[1:]
-                if not j.endswith("wrist") for a in "xyz"]  # fmt: skip
+                if j not in BALL_JOINTS and not j.endswith("wrist") for a in "xyz"]  # fmt: skip
     assert np.max(fit.marker_rms) < 1e-6
     assert np.max(np.abs(fit.qpos[:, observed] - truth[:, observed])) < 1e-4
+    for j in BALL_JOINTS:
+        adr = m.joint(j).qposadr[0]
+        dots = np.abs(np.sum(fit.qpos[:, adr : adr + 4] * truth[:, adr : adr + 4], axis=1))
+        assert np.allclose(dots, 1.0, atol=1e-6)
     assert np.allclose(fit.qpos[:, :3], truth[:, :3], atol=1e-6)
 
 

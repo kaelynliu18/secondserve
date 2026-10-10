@@ -16,7 +16,7 @@ import numpy as np
 from scipy.signal import butter, filtfilt
 from scipy.spatial.transform import Rotation
 
-from secondserve.athlete.mjcf import EULER_ORDER
+from secondserve.athlete.mjcf import BALL_JOINTS, EULER_ORDER
 from secondserve.athlete.segments import TREE, SegmentPoses
 
 G = 9.81
@@ -47,19 +47,28 @@ def poses_to_qpos(model: mujoco.MjModel, poses: SegmentPoses) -> np.ndarray:
     qpos = np.zeros((T, model.nq))
     root = model.joint("root").qposadr[0]
     qpos[:, root : root + 3] = poses.origin["pelvis"]
-    quat = Rotation.from_matrix(poses.rot["pelvis"]).as_quat()[:, [3, 0, 1, 2]]  # w, x, y, z
-    flip = np.cumprod(np.sign(np.sum(quat[1:] * quat[:-1], axis=1)))  # keep sign continuous
-    quat[1:] *= flip[:, None]
-    qpos[:, root + 3 : root + 7] = quat
+    qpos[:, root + 3 : root + 7] = _continuous_quat(poses.rot["pelvis"])
     for name, parent, joint in TREE:
         if parent is None:
             continue
         rel = np.einsum("tji,tjk->tik", poses.rot[parent], poses.rot[name])
+        if joint in BALL_JOINTS:
+            adr = model.joint(joint).qposadr[0]
+            qpos[:, adr : adr + 4] = _continuous_quat(rel)
+            continue
         order = EULER_ORDER[joint]
         angles = np.unwrap(Rotation.from_matrix(rel).as_euler(order), axis=0)
         for k, axis in enumerate(order.lower()):
             qpos[:, model.joint(f"{joint}_{axis}").qposadr[0]] = angles[:, k]
     return qpos
+
+
+def _continuous_quat(rot: np.ndarray) -> np.ndarray:
+    """(T, 4) MuJoCo quaternions (w, x, y, z) for rotations (T, 3, 3), sign kept continuous."""
+    quat = Rotation.from_matrix(rot).as_quat()[:, [3, 0, 1, 2]]
+    flip = np.cumprod(np.sign(np.sum(quat[1:] * quat[:-1], axis=1)))
+    quat[1:] *= flip[:, None]
+    return quat
 
 
 def joint_centre_error(model: mujoco.MjModel, qpos: np.ndarray, poses: SegmentPoses) -> np.ndarray:

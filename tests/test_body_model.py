@@ -5,7 +5,7 @@ from __future__ import annotations
 import mujoco
 import numpy as np
 
-from secondserve.athlete.mjcf import BodySegment, to_mjcf
+from secondserve.athlete.mjcf import BALL_JOINTS, BodySegment, to_mjcf
 from secondserve.athlete.segments import (
     TREE,
     SegmentPoses,
@@ -89,14 +89,22 @@ def test_joint_angles_recovered_from_known_motion() -> None:
     yaw = 1.5 * t
     qpos[:, 3:7] = np.stack([np.cos(yaw / 2), 0 * t, 0 * t, np.sin(yaw / 2)], -1)
     amp, freq = rng.uniform(0.2, 1.2, m.nq - 7), rng.uniform(0.5, 2, m.nq - 7)
-    qpos[:, 7:] = amp * np.sin(2 * np.pi * freq * t[:, None])
-    # Keep the shoulder's middle angle away from gimbal lock, as the Euler order intends.
-    for j in ("r_shoulder_y", "l_shoulder_y"):
-        qpos[:, m.joint(j).qposadr[0]] *= 0.5
+    qpos[:, 7:] = amp * np.sin(2 * np.pi * freq * t[:, None])  # hinges; balls set below
+    # Ball joints (shoulders): a large rotation, past every Euler singularity.
+    ball = [m.joint(j).qposadr[0] for j in BALL_JOINTS]
+    for k, adr in enumerate(ball):
+        ang, axis = 2.5 * t, np.array([1.0, 1.0 + k, 0.5]) / np.linalg.norm([1.0, 1.0 + k, 0.5])
+        qpos[:, adr : adr + 4] = np.column_stack([np.cos(ang / 2), np.outer(np.sin(ang / 2), axis)])
     rec = poses_to_qpos(m, _poses_from_qpos(m, qpos, 200.0))
     assert np.allclose(rec[:, :3], qpos[:, :3], atol=1e-9)
-    assert np.allclose(np.abs(np.sum(rec[:, 3:7] * qpos[:, 3:7], axis=1)), 1.0, atol=1e-9)
-    assert np.max(np.abs(rec[:, 7:] - qpos[:, 7:])) < 1e-6
+    quats = [3] + ball
+    for adr in quats:
+        dots = np.abs(np.sum(rec[:, adr : adr + 4] * qpos[:, adr : adr + 4], axis=1))
+        assert np.allclose(dots, 1.0, atol=1e-9)
+    hinge = [
+        m.jnt_qposadr[j] for j in range(m.njnt) if m.jnt_type[j] == mujoco.mjtJoint.mjJNT_HINGE
+    ]
+    assert np.max(np.abs(rec[:, hinge] - qpos[:, hinge])) < 1e-6
 
 
 def test_inverse_dynamics_static_and_free_fall() -> None:

@@ -3,7 +3,8 @@
 Each segment is one MuJoCo body whose frame is the segment frame of `segments.py`
 (x anterior, y left, z proximal). Child bodies sit at a fixed offset in the parent frame
 with identity orientation, so at qpos = 0 every segment is parallel to its parent. Each
-joint is three hinges about the body's own axes, applied in `EULER_ORDER`; the root is a
+joint is three hinges about the body's own axes, applied in `EULER_ORDER`, except the
+joints in `BALL_JOINTS`, which are quaternion ball joints; the root is a
 free joint on the pelvis. Inertia comes from `anthropometry.py` with lengths measured
 from the subject's markers, so geometry is for display and contact only.
 """
@@ -21,11 +22,14 @@ from secondserve.athlete.segments import TREE, SegmentPoses
 # a serve or pitch: e.g. the shoulder abducts first and twists last.
 EULER_ORDER: dict[str, str] = {
     "lumbar": "YXZ", "neck": "YXZ",
-    "r_shoulder": "XYZ", "l_shoulder": "XYZ",
     "r_elbow": "YXZ", "l_elbow": "YXZ", "r_wrist": "YXZ", "l_wrist": "YXZ",
     "r_hip": "YXZ", "l_hip": "YXZ", "r_knee": "YXZ", "l_knee": "YXZ",
     "r_ankle": "YXZ", "l_ankle": "YXZ",
 }  # fmt: skip
+
+# The shoulder's range in a throw or serve (elevation past 90 degrees in the follow-
+# through) crosses every Euler order's singularity, so it is a ball joint (decision 010).
+BALL_JOINTS = {"r_shoulder", "l_shoulder"}
 
 _PARAMS_KEY = {"upper_arm": "upper_arm", "forearm": "forearm", "hand": "hand", "thigh": "thigh"}
 _PARAMS_KEY.update({"shank": "shank", "foot": "foot", "head": "head"})
@@ -111,6 +115,8 @@ def to_mjcf(
         lines = [f'{ind}<body name="{s.name}" pos="{_f(s.offset)}">']
         if s.parent is None:
             lines.append(f'{ind}  <freejoint name="root"/>')
+        elif s.joint in BALL_JOINTS:
+            lines.append(f'{ind}  <joint name="{s.joint}" type="ball"/>')
         else:
             for axis in EULER_ORDER[s.joint].lower():
                 vec = {"x": "1 0 0", "y": "0 1 0", "z": "0 0 1"}[axis]
