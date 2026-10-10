@@ -5,24 +5,24 @@
   "primary_protocol": true,
   "method": "direct",
   "target_fraction_bw": 0.1,
-  "commit": "5fc6171",
+  "commit": "9b9cde4",
   "dirty": false,
   "windup": {
-    "median_rms": 0.253,
-    "p10_rms": 0.1666,
+    "median_rms": 0.2511,
+    "p10_rms": 0.1669,
     "p90_rms": 0.4194,
     "fraction_under_target": 0.0
   },
   "delivery": {
-    "median_rms": 1.2498,
-    "p10_rms": 0.9128,
-    "p90_rms": 1.7939,
+    "median_rms": 1.2426,
+    "p10_rms": 0.9046,
+    "p90_rms": 1.7892,
     "fraction_under_target": 0.0
   },
   "whole": {
-    "median_rms": 0.6143,
-    "p10_rms": 0.4695,
-    "p90_rms": 0.8109,
+    "median_rms": 0.6162,
+    "p10_rms": 0.4658,
+    "p90_rms": 0.8128,
     "fraction_under_target": 0.0
   },
   "marker_rms_median_mm": 19.8,
