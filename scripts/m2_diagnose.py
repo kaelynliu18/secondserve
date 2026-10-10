@@ -68,8 +68,8 @@ def segment_accels(model, qpos, poses, segs, rate) -> tuple[np.ndarray, np.ndarr
 
 
 def event_time_axis(t: np.ndarray, ev: dict) -> np.ndarray:
-    knots_t = [ev["pkh_time"] - 0.5 * (ev["fp_100_time"] - ev["pkh_time"]), ev["pkh_time"],
-               ev["fp_100_time"], ev["BR_time"], ev["BR_time"] + 0.5 * (ev["BR_time"] - ev["fp_100_time"])]  # fmt: skip
+    pkh, fp, br = ev["pkh_time"], ev["fp_100_time"], ev["BR_time"]
+    knots_t = [pkh - 0.5 * (fp - pkh), pkh, fp, br, br + 0.5 * (br - fp)]
     return np.interp(t, knots_t, [-0.5, 0, 1, 2, 2.5], left=np.nan, right=np.nan)
 
 
@@ -103,7 +103,10 @@ def analyse(row, plates: pd.DataFrame, sensitivity: bool) -> dict:
 
     for w, (a, b) in WINDOWS.items():
         k = (t >= ev[a]) & (t <= ev[b])
-        mag = lambda x: float(np.sqrt(np.mean(np.sum(x[k] ** 2, axis=1))))  # noqa: E731
+
+        def mag(x: np.ndarray, k: np.ndarray = k) -> float:
+            return float(np.sqrt(np.mean(np.sum(x[k] ** 2, axis=1))))
+
         out[f"{w}_rms_total"] = mag(resid)
         out[f"{w}_rms_slow"] = mag(slow)
         out[f"{w}_rms_fast"] = mag(fast)
@@ -153,6 +156,10 @@ def _move_mass(segs, frm: str, to: list[str], frac: float) -> None:
         by[n].inertia *= by[n].mass / old
 
 
+def _arm_mass(segs) -> float:
+    return sum(x.mass for x in segs if "arm" in x.name or "hand" in x.name)
+
+
 def _shift_com(segs, name: str, dz: float) -> None:
     by = {s.name: s for s in segs}
     by[name].com = by[name].com + np.array([0, 0, dz])
@@ -164,7 +171,7 @@ _PERTURB = {
     "torso_com_down_3cm": lambda s, m: _shift_com(s, "torso", -0.03),
     "arm_mass_+20pct_from_torso": lambda s, m: _move_mass(
         s, "torso", ["r_upper_arm", "r_forearm", "r_hand", "l_upper_arm", "l_forearm", "l_hand"],
-        0.2 * sum(x.mass for x in s if "arm" in x.name or "hand" in x.name) / [x for x in s if x.name == "torso"][0].mass,
+        0.2 * _arm_mass(s) / next(x for x in s if x.name == "torso").mass,
     ),
 }  # fmt: skip
 
