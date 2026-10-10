@@ -100,6 +100,27 @@ def harrington_hip_centres(
     return base - lat, base + lat
 
 
+# Segment each Driveline marker is rigidly attached to, for inverse kinematics. The
+# acromion marker sits on the scapula, which this model folds into the torso.
+DRIVELINE_MARKER_SEGMENT: dict[str, str] = {
+    "C7": "torso", "CLAV": "torso", "STRN": "torso", "T10": "torso", "RBAK": "torso",
+    "LSHO": "torso", "RSHO": "torso",
+    "LFHD": "head", "RFHD": "head", "LBHD": "head", "RBHD": "head",
+    "LASI": "pelvis", "RASI": "pelvis", "LPSI": "pelvis", "RPSI": "pelvis",
+}  # fmt: skip
+for _s in ("L", "R"):
+    _x = _s.lower()
+    DRIVELINE_MARKER_SEGMENT.update({
+        f"{_s}UPA": f"{_x}_upper_arm", f"{_s}ELB": f"{_x}_upper_arm",
+        f"{_s}MELB": f"{_x}_upper_arm",
+        f"{_s}FRM": f"{_x}_forearm", f"{_s}WRA": f"{_x}_forearm", f"{_s}WRB": f"{_x}_forearm",
+        f"{_s}FIN": f"{_x}_hand",
+        f"{_s}THI": f"{_x}_thigh", f"{_s}KNE": f"{_x}_thigh", f"{_s}MKNE": f"{_x}_thigh",
+        f"{_s}TIB": f"{_x}_shank", f"{_s}ANK": f"{_x}_shank", f"{_s}MANK": f"{_x}_shank",
+        f"{_s}HEE": f"{_x}_foot", f"{_s}TOE": f"{_x}_foot",
+    })  # fmt: skip
+
+
 def driveline_segments(markers: np.ndarray, names: list[str], rate_hz: float) -> SegmentPoses:
     """Segment poses from Driveline's 45-marker set.
 

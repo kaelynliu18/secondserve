@@ -35,12 +35,13 @@ import pandas as pd  # noqa: E402
 sys.path.insert(0, str(Path(__file__).parent))
 from m2_inverse_dynamics import CUTOFF_HZ, FP_CSV, OUT_DIR  # noqa: E402
 
+from secondserve.athlete.build import METHODS, fit_driveline_body  # noqa: E402
 from secondserve.athlete.mjcf import build_segments, to_mjcf  # noqa: E402
-from secondserve.athlete.segments import TREE, driveline_segments  # noqa: E402
+from secondserve.athlete.segments import TREE  # noqa: E402
 from secondserve.datasets import driveline  # noqa: E402
 from secondserve.paths import MEDIA_DIR  # noqa: E402
 from secondserve.results import git_state  # noqa: E402
-from secondserve.sim.inverse_dynamics import G, inverse_dynamics, lowpass, poses_to_qpos  # noqa: E402
+from secondserve.sim.inverse_dynamics import G, inverse_dynamics, lowpass  # noqa: E402
 
 SPLIT_HZ = 4.0
 WINDOWS = {"windup": ("pkh_time", "fp_10_time"), "delivery": ("fp_100_time", "BR_time")}
@@ -73,13 +74,11 @@ def event_time_axis(t: np.ndarray, ev: dict) -> np.ndarray:
     return np.interp(t, knots_t, [-0.5, 0, 1, 2, 2.5], left=np.nan, right=np.nan)
 
 
-def analyse(row, plates: pd.DataFrame, sensitivity: bool) -> dict:
+def analyse(row, plates: pd.DataFrame, sensitivity: bool, method: str) -> dict:
     p = driveline.load_pitch(row)
     W, rate = p.mass_kg * G, p.rate_hz
-    poses = driveline_segments(lowpass(p.markers, rate, CUTOFF_HZ), driveline.MARKERS, rate)
-    segs = build_segments(poses, p.mass_kg)
-    model = mujoco.MjModel.from_xml_string(to_mjcf(segs, "x"))
-    qpos = poses_to_qpos(model, poses)
+    body = fit_driveline_body(p.markers, driveline.MARKERS, rate, p.mass_kg, CUTOFF_HZ, method)
+    model, qpos, poses, segs = body.model, body.qpos, body.poses, body.segments
     res = inverse_dynamics(model, qpos, rate)
     t = res.frames / rate
     pl = {c: lowpass(np.interp(t, plates.time, plates[c]), rate, CUTOFF_HZ) for c in
@@ -129,7 +128,7 @@ def analyse(row, plates: pd.DataFrame, sensitivity: bool) -> dict:
             segs2 = build_segments(poses, p.mass_kg)
             change(segs2, p.mass_kg)
             m2 = mujoco.MjModel.from_xml_string(to_mjcf(segs2, "x"))
-            r2 = inverse_dynamics(m2, poses_to_qpos(m2, poses), rate)
+            r2 = inverse_dynamics(m2, qpos, rate)
             r2v = (r2.qfrc[:, 1:3] - grf) / W
             kk = (t >= ev["fp_100_time"]) & (t <= ev["BR_time"])
             out[f"sens_{label}_d_up"] = float(r2v[kk, 1].mean() - base[0])
@@ -176,7 +175,7 @@ _PERTURB = {
 }  # fmt: skip
 
 
-def plot(curves: list[dict], df: pd.DataFrame) -> None:
+def plot(curves: list[dict], df: pd.DataFrame, tag: str = "") -> None:
     fig, ax = plt.subplots(1, 3, figsize=(15, 4.3))
     for key, lab, c in (("up", "vertical", "C0"), ("fwd", "forward", "C1")):
         arr = np.array([cv[key] for cv in curves])
@@ -209,7 +208,7 @@ def plot(curves: list[dict], df: pd.DataFrame) -> None:
     ax[2].set_xlabel("median RMS of fast m*a / BW, delivery")
     ax[2].set_title("Which segments oscillate", fontsize=10)
     fig.tight_layout()
-    fig.savefig(MEDIA_DIR / "m2_diagnosis.png", dpi=90)
+    fig.savefig(MEDIA_DIR / f"m2_diagnosis{tag}.png", dpi=90)
     plt.close(fig)
 
 
@@ -219,22 +218,26 @@ def main() -> None:
     parser.add_argument(
         "--sens-every", type=int, default=4, help="sensitivity on every Nth analysed"
     )
+    parser.add_argument("--method", choices=METHODS, default="direct")
     args = parser.parse_args()
+    tag = "" if args.method == "direct" else f"_{args.method}"
     plates = pd.read_csv(FP_CSV)
     groups = plates.groupby("session_pitch")
     index = driveline.load_index()
     index = index[index.session_pitch.isin(groups.groups)].iloc[:: args.every]
     rows, curves = [], []
     for i, row in enumerate(index.itertuples()):
-        out = analyse(row, groups.get_group(row.session_pitch), i % args.sens_every == 0)
+        out = analyse(
+            row, groups.get_group(row.session_pitch), i % args.sens_every == 0, args.method
+        )
         curves.append(out.pop("_curve"))
         rows.append(out)
     df = pd.DataFrame(rows)
-    plot(curves, df)
+    plot(curves, df, tag)
     med = lambda c: round(float(df[c].median()), 3)  # noqa: E731
     commit, dirty = git_state()
     summary: dict = {"pitches": len(df), "split_hz": SPLIT_HZ, "cutoff_hz": CUTOFF_HZ,
-                     "commit": commit, "dirty": dirty}  # fmt: skip
+                     "commit": commit, "dirty": dirty, "method": args.method}  # fmt: skip
     for w in WINDOWS:
         summary[w] = {
             q: med(f"{w}_{q}")
@@ -254,7 +257,7 @@ def main() -> None:
         c[5:]: round(float(df[c].dropna().median()), 4) for c in sens_cols
     }
     summary["sensitivity_pitches"] = int(df[sens_cols[0]].notna().sum()) if sens_cols else 0
-    (OUT_DIR / "diagnosis.json").write_text(json.dumps(summary, indent=2) + "\n")
+    (OUT_DIR / f"diagnosis{tag}.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
 
 

@@ -90,8 +90,18 @@ def _f(v) -> str:
     return " ".join(f"{x:.6g}" for x in np.atleast_1d(v))
 
 
-def to_mjcf(segments: list[BodySegment], model_name: str, floor: bool = False) -> str:
-    """MJCF text for the body. `floor` adds a ground plane and foot contact spheres."""
+def to_mjcf(
+    segments: list[BodySegment],
+    model_name: str,
+    floor: bool = False,
+    sites: dict[str, list[tuple[str, np.ndarray]]] | None = None,
+) -> str:
+    """MJCF text for the body.
+
+    floor: add a ground plane and foot contact spheres.
+    sites: segment -> [(marker name, (3,) position in the segment frame, metres)]; each
+        becomes a site named `m_<marker>`, used as a virtual marker by inverse kinematics.
+    """
     children: dict[str | None, list[BodySegment]] = {}
     for s in segments:
         children.setdefault(s.parent, []).append(s)
@@ -123,6 +133,8 @@ def to_mjcf(segments: list[BodySegment], model_name: str, floor: bool = False) -
                         f'{ind}  <geom name="{s.name}_c{k}{"lr"[side > 0]}" type="sphere" '
                         f'pos="{_f(q)}" size="0.02" group="2"/>'
                     )
+        for marker, pos in (sites or {}).get(s.name, []):
+            lines.append(f'{ind}  <site name="m_{marker}" pos="{_f(pos)}" size="0.008" group="3"/>')
         for c in children.get(s.name, []):
             lines += body(c, depth + 1)
         lines.append(f"{ind}</body>")
