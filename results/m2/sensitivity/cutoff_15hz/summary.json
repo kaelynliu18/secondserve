@@ -1,0 +1,30 @@
+{
+  "pitches": 403,
+  "pitches_without_plates": 8,
+  "cutoff_hz": 15.0,
+  "primary_protocol": false,
+  "target_fraction_bw": 0.1,
+  "commit": "7ecd111",
+  "dirty": true,
+  "windup": {
+    "median_rms": 0.2693,
+    "p10_rms": 0.167,
+    "p90_rms": 0.4326,
+    "fraction_under_target": 0.0
+  },
+  "delivery": {
+    "median_rms": 1.1826,
+    "p10_rms": 0.806,
+    "p90_rms": 1.6764,
+    "fraction_under_target": 0.0
+  },
+  "whole": {
+    "median_rms": 0.6479,
+    "p10_rms": 0.4754,
+    "p90_rms": 0.8602,
+    "fraction_under_target": 0.0
+  },
+  "joint_err_median_mm": 12.9,
+  "joint_err_arm_median_mm": 27.0,
+  "plate_vertical_impulse_ratio_median": 0.915
+}
