@@ -29,7 +29,9 @@ EULER_ORDER: dict[str, str] = {
 
 # The shoulder's range in a throw or serve (elevation past 90 degrees in the follow-
 # through) crosses every Euler order's singularity, so it is a ball joint (decision 010).
-BALL_JOINTS = {"r_shoulder", "l_shoulder"}
+# The racket's grip on the hand is also a ball joint: players let the racket pivot in the
+# fingers (up to about 30 degrees over a Bath serve, decision 013).
+BALL_JOINTS = {"r_shoulder", "l_shoulder", "grip"}
 
 _PARAMS_KEY = {"upper_arm": "upper_arm", "forearm": "forearm", "hand": "hand", "thigh": "thigh"}
 _PARAMS_KEY.update({"shank": "shank", "foot": "foot", "head": "head"})
@@ -48,6 +50,7 @@ class BodySegment:
     com: np.ndarray  # (3,) centre of mass in this frame
     inertia: np.ndarray  # (3,) principal moments about the CoM, along x, y, z
     provenance: dict[str, str] = field(default_factory=dict)
+    quat: np.ndarray | None = None  # (4,) w x y z orientation in the parent; None = identity
 
 
 def _median_local(rot: np.ndarray, vec: np.ndarray) -> np.ndarray:
@@ -111,8 +114,11 @@ def to_mjcf(
 
     def body(s: BodySegment, depth: int) -> list[str]:
         ind = "  " * depth
-        lines = [f'{ind}<body name="{s.name}" pos="{_f(s.offset)}">']
-        if s.parent is None:
+        quat = "" if s.quat is None else f' quat="{_f(s.quat)}"'
+        lines = [f'{ind}<body name="{s.name}" pos="{_f(s.offset)}"{quat}>']
+        if s.joint == "weld":
+            pass  # rigidly attached to the parent
+        elif s.parent is None:
             lines.append(f'{ind}  <freejoint name="root"/>')
         elif s.joint in BALL_JOINTS:
             lines.append(f'{ind}  <joint name="{s.joint}" type="ball"/>')
