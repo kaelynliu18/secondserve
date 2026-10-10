@@ -1,0 +1,39 @@
+[project]
+name = "secondserve"
+version = "0.0.0"
+description = "Physics-based digital twin of a tennis serve that ranks technique fixes."
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "numpy>=1.26",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+# The source folder is `packages/`, imported as `secondserve` so that subpackage
+# names like `datasets` and `sim` never clash with third-party libraries.
+[tool.setuptools]
+package-dir = { "secondserve" = "packages" }
+packages = ["secondserve"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["third_party"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["secondserve"]

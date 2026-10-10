@@ -1,0 +1,11 @@
+{
+  "row": 3,
+  "metric": "throw speed error",
+  "dataset": "fixture (not a real result)",
+  "value": 2.5,
+  "unit": "m/s",
+  "commit": "abc1234",
+  "dirty": false,
+  "date": "2026-10-10",
+  "notes": "Test fixture only."
+}

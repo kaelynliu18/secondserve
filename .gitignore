@@ -1,0 +1,54 @@
+# Environment
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.env
+.env.*
+*.pem
+*.key
+
+# Data and sessions: never in git
+data/
+
+# Third-party code: pinned sources may be committed, build output may not
+third_party/**/build/
+third_party/**/dist/
+
+# Videos anywhere except short demo clips in media/
+*.mp4
+*.mov
+*.MOV
+*.avi
+*.mkv
+!media/*.mp4
+
+# Model weights and checkpoints
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+*.bin
+*.npz
+checkpoints/
+runs/
+wandb/
+
+# Large datasets and archives
+*.c3d
+*.zip
+*.tar
+*.tar.gz
+*.h5
+*.hdf5
+
+# OS and editor
+.DS_Store
+.vscode/
+.idea/
+
+# Claude Code local settings (shared settings.json is tracked)
+.claude/settings.local.json
