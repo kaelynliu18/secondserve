@@ -45,7 +45,7 @@ SecondServe turns a few phone videos of a serve into a simulated twin that answe
 - Your own serve reproduced in simulation, with measured tracking error and predicted versus measured ball speed.
 - At least five candidate fixes simulated and ranked for one goal.
 - A realistic 3D viewer with a before and after overlay and a scrubber.
-- An exercise plan tied to the top-ranked fix.
+- Stretch, after the ranking is validated: an exercise plan tied to the top-ranked fix (decision 005).
 
 ### Non-goals
 
@@ -165,7 +165,8 @@ Place each phone 4 to 6 m from the server on a tripod at chest height, in portra
 2. Stand in a relaxed A-pose, then turn slowly through 360° for 15 seconds. This feeds body shape and the avatar.
 3. Range-of-motion clip: shoulder rotation at 90° abduction, trunk rotation, deep squat.
 4. Field tests: three countermovement jumps and three overhead medicine-ball throws.
-5. Ten flat first serves to one target. Call out the radar reading and in or out after each.
+5. Block A: ten flat first serves to one target. Call out the radar reading and in or out after each.
+6. Take the phones down, rest 20 to 30 minutes, set up and calibrate again, then block B: ten more serves the same way. Two independent blocks measure same-day ranking stability (decision 007).
 
 ### Cheap aids that pay off
 
