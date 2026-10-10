@@ -1,6 +1,6 @@
 # 001: Python environment, package layout and world axes
 
-Date: 2026-10-10. Status: accepted.
+Date: 2026-10-10. Status: accepted (axes confirmed by the user 2026-10-10).
 
 ## Context
 
@@ -34,5 +34,5 @@ mark) and z up, but not the horizontal axes.
 - Top-level `datasets` would clash with Hugging Face `datasets`, which perception models
   may pull in. One namespace avoids that while keeping the folder layout from the brief.
 - +y toward the net matches the usual "forward is y" convention in sports biomechanics. Any
-  choice works if it is fixed once. To be confirmed by the user; change it before M1 loaders
-  exist, not after.
+  choice works if it is fixed once; confirmed by the user before any loader
+  existed.

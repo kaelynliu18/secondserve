@@ -1,0 +1,17 @@
+{
+  "attribution": { "commit": "", "pr": "" },
+  "permissions": {
+    "ask": [
+      "Bash(git push)",
+      "Bash(git push *)",
+      "Bash(git * push)",
+      "Bash(git * push *)",
+      "Bash(git remote *)",
+      "Bash(gh pr *)",
+      "Bash(gh release *)",
+      "Bash(gh issue *)",
+      "Bash(gh repo *)",
+      "Bash(gh api *)"
+    ]
+  }
+}
