@@ -39,8 +39,10 @@ Inspected by opening the files on 2026-10-10. Loaders: `packages/datasets/`. Lic
   rotation, ball release (`BR_time`), max internal rotation.
 - Force plates: rear and lead, 1080 Hz, pre-filtered at 40 Hz by Driveline. 403 of 411
   pitches. Rear + x = toward home, lead + x = toward second base; lateral sign unresolved.
-  **They miss part of the load**: median 91% of the vertical impulse the motion needs and
-  about 63% of body weight at peak knee height (decision 009).
+  **They miss part of the load at the start of each trial**: in the first 100 ms they read
+  a median 40% of the vertical force the motion needs, and 8% of the trial's vertical
+  impulse goes missing before peak knee height. From peak knee onward they agree with the
+  motion within about 2% of impulse (decision 009, diagnosis).
 
 ## Visual checks
 
