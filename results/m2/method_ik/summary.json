@@ -5,28 +5,28 @@
   "primary_protocol": false,
   "method": "ik",
   "target_fraction_bw": 0.1,
-  "commit": "6472d1b",
+  "commit": "5fc6171",
   "dirty": false,
   "windup": {
-    "median_rms": 0.1574,
-    "p10_rms": 0.1196,
-    "p90_rms": 0.7097,
-    "fraction_under_target": 0.0298
+    "median_rms": 0.1613,
+    "p10_rms": 0.121,
+    "p90_rms": 0.5733,
+    "fraction_under_target": 0.0124
   },
   "delivery": {
-    "median_rms": 0.5599,
-    "p10_rms": 0.3814,
-    "p90_rms": 1.0141,
+    "median_rms": 0.4941,
+    "p10_rms": 0.3382,
+    "p90_rms": 0.9347,
     "fraction_under_target": 0.0
   },
   "whole": {
-    "median_rms": 0.3962,
-    "p10_rms": 0.2735,
-    "p90_rms": 1.4917,
+    "median_rms": 0.3807,
+    "p10_rms": 0.2644,
+    "p90_rms": 1.4069,
     "fraction_under_target": 0.0
   },
-  "marker_rms_median_mm": 11.4,
-  "joint_err_median_mm": 7.7,
-  "joint_err_arm_median_mm": 7.1,
-  "plate_vertical_impulse_ratio_median": 0.908
+  "marker_rms_median_mm": 10.5,
+  "joint_err_median_mm": 6.8,
+  "joint_err_arm_median_mm": 6.0,
+  "plate_vertical_impulse_ratio_median": 0.907
 }
