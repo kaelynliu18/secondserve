@@ -32,8 +32,15 @@ Inspected by opening the files on 2026-10-10. Loaders: `packages/datasets/`. Lic
   360 Hz, metres. 45 named markers (Plug-in-Gait style), read by name; some files prefix
   labels with `Skeleton_001_`. One trial has a few NaN samples.
 - Metadata: mass, height, age, level, `pitch_speed_mph` (69.5 to 94.4 mph).
-- Not in the downloaded files: event times (release, foot plant). They are in the
-  full-signal archives, not downloaded yet.
+- Full-signal assets also downloaded (checksums verified): `force_plate.zip` (18 MB) and
+  `joint_angles.zip` (35 MB), unzipped to `data/public/driveline/full_sig/`. Both are
+  indexed by `session_pitch` and `time` from 0, aligned with the C3D frames (same count).
+  They carry event times: peak knee height, 10% and 100% foot contact, max external
+  rotation, ball release (`BR_time`), max internal rotation.
+- Force plates: rear and lead, 1080 Hz, pre-filtered at 40 Hz by Driveline. 403 of 411
+  pitches. Rear + x = toward home, lead + x = toward second base; lateral sign unresolved.
+  **They miss part of the load**: median 91% of the vertical impulse the motion needs and
+  about 63% of body weight at peak knee height (decision 009).
 
 ## Visual checks
 

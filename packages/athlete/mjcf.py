@@ -1,0 +1,143 @@
+"""Generate a personal MuJoCo body from segment poses and body mass.
+
+Each segment is one MuJoCo body whose frame is the segment frame of `segments.py`
+(x anterior, y left, z proximal). Child bodies sit at a fixed offset in the parent frame
+with identity orientation, so at qpos = 0 every segment is parallel to its parent. Each
+joint is three hinges about the body's own axes, applied in `EULER_ORDER`; the root is a
+free joint on the pelvis. Inertia comes from `anthropometry.py` with lengths measured
+from the subject's markers, so geometry is for display and contact only.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from secondserve.athlete.anthropometry import DE_LEVA_MALE, PELVIS_MASS_FRAC, TORSO_MASS_FRAC
+from secondserve.athlete.segments import TREE, SegmentPoses
+
+# Intrinsic hinge order per joint. Chosen so the middle (gimbal-lock) angle stays small in
+# a serve or pitch: e.g. the shoulder abducts first and twists last.
+EULER_ORDER: dict[str, str] = {
+    "lumbar": "YXZ", "neck": "YXZ",
+    "r_shoulder": "XYZ", "l_shoulder": "XYZ",
+    "r_elbow": "YXZ", "l_elbow": "YXZ", "r_wrist": "YXZ", "l_wrist": "YXZ",
+    "r_hip": "YXZ", "l_hip": "YXZ", "r_knee": "YXZ", "l_knee": "YXZ",
+    "r_ankle": "YXZ", "l_ankle": "YXZ",
+}  # fmt: skip
+
+_PARAMS_KEY = {"upper_arm": "upper_arm", "forearm": "forearm", "hand": "hand", "thigh": "thigh"}
+_PARAMS_KEY.update({"shank": "shank", "foot": "foot", "head": "head"})
+
+
+@dataclass
+class BodySegment:
+    """Fixed geometry of one segment, in its own frame (metres, kg, kg m^2)."""
+
+    name: str
+    parent: str | None
+    joint: str
+    offset: np.ndarray  # (3,) origin in the parent frame
+    end: np.ndarray  # (3,) distal end point in this frame
+    mass: float
+    com: np.ndarray  # (3,) centre of mass in this frame
+    inertia: np.ndarray  # (3,) principal moments about the CoM, along x, y, z
+    provenance: dict[str, str] = field(default_factory=dict)
+
+
+def _median_local(rot: np.ndarray, vec: np.ndarray) -> np.ndarray:
+    """Median over frames of world vectors `vec` (T, 3) expressed in frames `rot` (T, 3, 3)."""
+    return np.nanmedian(np.einsum("tji,tj->ti", rot, vec), axis=0)
+
+
+def build_segments(poses: SegmentPoses, mass_kg: float) -> list[BodySegment]:
+    """Fixed segment geometry and inertia from a trial's poses and the body mass."""
+    out = []
+    for name, parent, joint in TREE:
+        rot, org = poses.rot[name], poses.origin[name]
+        offset = (
+            np.zeros(3)
+            if parent is None
+            else _median_local(poses.rot[parent], org - poses.origin[parent])
+        )
+        end = _median_local(rot, poses.end[name] - org)
+        length = float(np.linalg.norm(end))
+        kind = name.split("_", 1)[-1]
+        if name == "pelvis":
+            m, com, p = PELVIS_MASS_FRAC * mass_kg, 0.5 * end, DE_LEVA_MALE["trunk"]
+        elif name == "torso":
+            m, com, p = TORSO_MASS_FRAC * mass_kg, 0.5 * end, DE_LEVA_MALE["trunk"]
+        elif name == "head":
+            m, com, p = DE_LEVA_MALE["head"].mass_frac * mass_kg, end.copy(), DE_LEVA_MALE["head"]
+        else:
+            p = DE_LEVA_MALE[_PARAMS_KEY[kind]]
+            m, com = p.mass_frac * mass_kg, p.com_frac * end
+        if kind == "foot":  # foot's long axis is x
+            radii = (p.r_longitudinal, p.r_sagittal, p.r_transverse)
+        else:
+            radii = (p.r_transverse, p.r_sagittal, p.r_longitudinal)
+        inertia = m * (np.array(radii) * length) ** 2
+        out.append(
+            BodySegment(name, parent, joint, offset, end, m, com, inertia,
+                        {"length": "fitted from markers", "mass": "default, de Leva 1996",
+                         "inertia": "default, de Leva 1996 radii x fitted length"})
+        )  # fmt: skip
+    return out
+
+
+def _f(v) -> str:
+    return " ".join(f"{x:.6g}" for x in np.atleast_1d(v))
+
+
+def to_mjcf(segments: list[BodySegment], model_name: str, floor: bool = False) -> str:
+    """MJCF text for the body. `floor` adds a ground plane and foot contact spheres."""
+    children: dict[str | None, list[BodySegment]] = {}
+    for s in segments:
+        children.setdefault(s.parent, []).append(s)
+
+    def body(s: BodySegment, depth: int) -> list[str]:
+        ind = "  " * depth
+        lines = [f'{ind}<body name="{s.name}" pos="{_f(s.offset)}">']
+        if s.parent is None:
+            lines.append(f'{ind}  <freejoint name="root"/>')
+        else:
+            for axis in EULER_ORDER[s.joint].lower():
+                vec = {"x": "1 0 0", "y": "0 1 0", "z": "0 0 1"}[axis]
+                lines.append(f'{ind}  <joint name="{s.joint}_{axis}" type="hinge" axis="{vec}"/>')
+        lines.append(
+            f'{ind}  <inertial pos="{_f(s.com)}" mass="{s.mass:.6g}" '
+            f'diaginertia="{_f(s.inertia)}"/>'
+        )
+        radius = 0.02 if s.name.endswith(("hand", "foot")) else 0.04
+        lines.append(
+            f'{ind}  <geom name="{s.name}_geom" type="capsule" fromto="0 0 0 {_f(s.end)}" '
+            f'size="{radius}" contype="0" conaffinity="0" group="1"/>'
+        )
+        if floor and s.name.endswith("foot"):
+            for k, frac in enumerate((0.0, 1.0)):
+                p = frac * s.end + np.array([0, 0, -0.05])
+                for side in (-0.03, 0.03):
+                    q = p + np.array([0, side, 0])
+                    lines.append(
+                        f'{ind}  <geom name="{s.name}_c{k}{"lr"[side > 0]}" type="sphere" '
+                        f'pos="{_f(q)}" size="0.02" group="2"/>'
+                    )
+        for c in children.get(s.name, []):
+            lines += body(c, depth + 1)
+        lines.append(f"{ind}</body>")
+        return lines
+
+    world = ['    <geom name="floor" type="plane" size="20 20 0.1"/>'] if floor else []
+    root = children[None][0]
+    xml = [
+        f'<mujoco model="{model_name}">',
+        '  <compiler angle="radian" inertiafromgeom="false"/>',
+        '  <option timestep="0.002" gravity="0 0 -9.81"/>',
+        "  <worldbody>",
+        *world,
+        *body(root, 2),
+        "  </worldbody>",
+        "</mujoco>",
+    ]
+    return "\n".join(xml) + "\n"
