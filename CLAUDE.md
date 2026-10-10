@@ -34,7 +34,9 @@ and commit the updated `uv.lock`.
   baseline. Axes (right-handed): +y from the server's baseline toward the net along the court
   centre line, +x completes the frame (x = y × z), +z up.
 - Public lab datasets have no court. Each loader documents how its lab frame maps into ours
-  (rotation, translation, unit scale) and has a unit test for it.
+  (rotation, translation, unit scale) and has a unit test for it. Bath and Driveline: lab
+  +x (direction of play) -> world +y, lab origin kept (`datasets/frames.py`, `docs/datasets.md`).
+- Tests marked `data` skip when `data/public/` is missing, so a fresh clone stays green.
 - Convert at the boundary where data enters. Nothing downstream handles mm, degrees or y-up.
 - Every array's frame, units and shape go in its docstring, e.g. `(T, J, 3) float, world
   frame, metres`.

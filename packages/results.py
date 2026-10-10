@@ -15,7 +15,8 @@ import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+from secondserve.paths import REPO_ROOT
+
 RESULTS_DIR = REPO_ROOT / "results"
 RESULTS_MD = REPO_ROOT / "RESULTS.md"
 
