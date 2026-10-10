@@ -135,3 +135,18 @@ def test_lowpass_fills_gaps() -> None:
     y = lowpass(x, 360, 20)
     assert np.isfinite(y).all()
     assert np.max(np.abs(y[100:105, 0] - np.sin(np.linspace(0, 3, 300))[100:105])) < 1e-3
+
+
+def test_de_leva_values_match_table_4() -> None:
+    from secondserve.athlete.anthropometry import DE_LEVA_MALE as D
+    from secondserve.athlete.anthropometry import TRUNK_PARTS
+
+    # Spot values read from de Leva (1996) Table 4, male column.
+    assert (D["thigh"].mass_frac, D["thigh"].com_frac) == (0.1416, 0.4095)
+    assert (D["shank"].com_frac, D["shank"].r_sagittal) == (0.4395, 0.251)  # KJC-AJC row
+    assert D["upper_arm"].r_longitudinal == 0.158
+    assert np.isclose(D["middle_trunk"].com_frac, 1 - 0.4502)
+    limbs = ("upper_arm", "forearm", "hand", "thigh", "shank", "foot")
+    total = sum(2 * D[k].mass_frac for k in limbs) + D["head"].mass_frac
+    total += sum(D[v].mass_frac for v in TRUNK_PARTS.values())
+    assert np.isclose(total, 1.0)

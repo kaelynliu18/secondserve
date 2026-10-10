@@ -15,12 +15,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from secondserve.athlete.anthropometry import (
-    DE_LEVA_MALE,
-    LUMBAR_MASS_FRAC,
-    PELVIS_MASS_FRAC,
-    THORAX_MASS_FRAC,
-)
+from secondserve.athlete.anthropometry import DE_LEVA_MALE, TRUNK_PARTS
 from secondserve.athlete.segments import TREE, SegmentPoses
 
 # Intrinsic hinge order per joint. Chosen so the middle (gimbal-lock) angle stays small in
@@ -73,11 +68,9 @@ def build_segments(poses: SegmentPoses, mass_kg: float) -> list[BodySegment]:
         end = _median_local(rot, poses.end[name] - org)
         length = float(np.linalg.norm(end))
         kind = name.split("_", 1)[-1]
-        if name == "pelvis":
-            m, com, p = PELVIS_MASS_FRAC * mass_kg, 0.5 * end, DE_LEVA_MALE["trunk"]
-        elif name in ("lumbar", "thorax"):
-            frac = LUMBAR_MASS_FRAC if name == "lumbar" else THORAX_MASS_FRAC
-            m, com, p = frac * mass_kg, 0.5 * end, DE_LEVA_MALE["trunk"]
+        if name in TRUNK_PARTS:
+            p = DE_LEVA_MALE[TRUNK_PARTS[name]]
+            m, com = p.mass_frac * mass_kg, p.com_frac * end
         elif name == "head":
             m, com, p = DE_LEVA_MALE["head"].mass_frac * mass_kg, end.copy(), DE_LEVA_MALE["head"]
         else:
