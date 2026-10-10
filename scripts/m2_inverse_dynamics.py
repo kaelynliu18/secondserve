@@ -145,6 +145,7 @@ def main() -> None:
         "and writes to results/m2/sensitivity/ without figures",
     )  # fmt: skip
     args = parser.parse_args()
+    commit, dirty = git_state()  # before this run writes any tracked output
     primary = args.cutoff == CUTOFF_HZ and args.method == "direct"
     if args.method != "direct":
         out_dir = OUT_DIR / f"method_{args.method}"
@@ -170,7 +171,6 @@ def main() -> None:
         tag = "" if primary else f"_{args.method}"
         plot_trace(*example, tag)
         plot_hist(df, tag)
-    commit, dirty = git_state()
     summary = {
         "pitches": len(df),
         "pitches_without_plates": skipped,

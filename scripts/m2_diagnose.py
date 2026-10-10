@@ -220,6 +220,7 @@ def main() -> None:
     )
     parser.add_argument("--method", choices=METHODS, default="direct")
     args = parser.parse_args()
+    commit, dirty = git_state()  # before this run writes any tracked output
     tag = "" if args.method == "direct" else f"_{args.method}"
     plates = pd.read_csv(FP_CSV)
     groups = plates.groupby("session_pitch")
@@ -235,7 +236,6 @@ def main() -> None:
     df = pd.DataFrame(rows)
     plot(curves, df, tag)
     med = lambda c: round(float(df[c].median()), 3)  # noqa: E731
-    commit, dirty = git_state()
     summary: dict = {"pitches": len(df), "split_hz": SPLIT_HZ, "cutoff_hz": CUTOFF_HZ,
                      "commit": commit, "dirty": dirty, "method": args.method}  # fmt: skip
     for w in WINDOWS:
