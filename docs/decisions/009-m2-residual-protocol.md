@@ -1,6 +1,6 @@
 # 009: M2 residual protocol, and the result against the 10% target
 
-Date: 2026-10-10. Status: protocol accepted; **pass/fail definition needs the user**.
+Date: 2026-10-10. Status: closed. **M2 recorded as not met** (user, 2026-10-10): target kept at RMS < 10% BW, 0-2% of pitches pass after decision 010. Moved on to M3; revisit if the body model causes problems downstream.
 
 ## Protocol (fixed before the full run)
 

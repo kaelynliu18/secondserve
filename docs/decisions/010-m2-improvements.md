@@ -1,6 +1,6 @@
 # 010: M2 improvements and what each one bought
 
-Date: 2026-10-10. Status: done; M2 pass/fail definition still open (decision 009).
+Date: 2026-10-10. Status: done. M2 recorded as not met, revisit if needed (decision 009).
 
 Same protocol as decision 009 throughout (20 Hz, forward + vertical, 403 Driveline
 pitches). Median pelvis residual RMS / body weight; p90 in brackets.
