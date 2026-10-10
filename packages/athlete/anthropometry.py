@@ -36,8 +36,10 @@ DE_LEVA_MALE: dict[str, SegmentParams] = {
     "foot": SegmentParams(0.0137, 0.4415, 0.257, 0.245, 0.124),
 }
 
-# de Leva's trunk split: lower part (pelvis) and the rest. Mass fractions from the same
-# table (LPT 11.17%, MPT 16.33%, UPT 15.96%); the split CoMs and radii are not used,
-# pelvis and torso reuse the trunk radii scaled to their own lengths (an approximation).
+# de Leva's trunk split into lower (LPT 11.17%, our pelvis), middle (MPT 16.33%, our
+# lumbar segment) and upper (UPT 15.96%, our thorax) parts. The split CoMs and radii are
+# not used: each part puts its CoM at its midpoint and reuses the whole-trunk radii scaled
+# to its own length (an approximation).
 PELVIS_MASS_FRAC = 0.1117
-TORSO_MASS_FRAC = 0.1633 + 0.1596
+LUMBAR_MASS_FRAC = 0.1633
+THORAX_MASS_FRAC = 0.1596

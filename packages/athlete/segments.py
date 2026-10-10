@@ -5,7 +5,8 @@ the segment toward its proximal end (up when standing in the anatomical position
 frame origin is the segment's proximal joint centre (the pelvis origin is the midpoint of
 the hip joint centres). All arrays are in the world frame, metres.
 
-The 15-segment tree matches design pass 1 (ball joints everywhere, SMPL-like layout).
+The 16-segment tree follows design pass 1 (SMPL-like layout, two trunk segments above
+the pelvis).
 """
 
 from __future__ import annotations
@@ -17,12 +18,13 @@ import numpy as np
 # (segment, parent, joint at the segment origin). Order is parent before child.
 TREE: list[tuple[str, str | None, str]] = [
     ("pelvis", None, "root"),
-    ("torso", "pelvis", "lumbar"),
-    ("head", "torso", "neck"),
-    ("r_upper_arm", "torso", "r_shoulder"),
+    ("lumbar", "pelvis", "lumbar"),
+    ("thorax", "lumbar", "thoracic"),
+    ("head", "thorax", "neck"),
+    ("r_upper_arm", "thorax", "r_shoulder"),
     ("r_forearm", "r_upper_arm", "r_elbow"),
     ("r_hand", "r_forearm", "r_wrist"),
-    ("l_upper_arm", "torso", "l_shoulder"),
+    ("l_upper_arm", "thorax", "l_shoulder"),
     ("l_forearm", "l_upper_arm", "l_elbow"),
     ("l_hand", "l_forearm", "l_wrist"),
     ("r_thigh", "pelvis", "r_hip"),
@@ -101,10 +103,11 @@ def harrington_hip_centres(
 
 
 # Segment each Driveline marker is rigidly attached to, for inverse kinematics. The
-# acromion marker sits on the scapula, which this model folds into the torso.
+# acromion marker sits on the scapula, which this model folds into the thorax. The lumbar
+# segment carries no markers; inverse kinematics places it through its prior.
 DRIVELINE_MARKER_SEGMENT: dict[str, str] = {
-    "C7": "torso", "CLAV": "torso", "STRN": "torso", "T10": "torso", "RBAK": "torso",
-    "LSHO": "torso", "RSHO": "torso",
+    "C7": "thorax", "CLAV": "thorax", "STRN": "thorax", "T10": "thorax", "RBAK": "thorax",
+    "LSHO": "thorax", "RSHO": "thorax",
     "LFHD": "head", "RFHD": "head", "LBHD": "head", "RBHD": "head",
     "LASI": "pelvis", "RASI": "pelvis", "LPSI": "pelvis", "RPSI": "pelvis",
 }  # fmt: skip
@@ -126,8 +129,10 @@ def driveline_segments(markers: np.ndarray, names: list[str], rate_hz: float) ->
 
     markers: (T, 45, 3) world frame, metres, in `names` order.
     Joint centres: hips by Harrington regression; knee, ankle, elbow and wrist as marker
-    midpoints; shoulder 6 cm below the acromion marker along the torso axis; lumbar joint
-    at the centroid of the four pelvic markers; neck at the C7-clavicle midpoint.
+    midpoints; shoulder 6 cm below the acromion marker along the thorax axis; lumbar joint
+    at the centroid of the four pelvic markers; thoracic joint at the T10-sternum midpoint;
+    neck at the C7-clavicle midpoint. The lumbar frame points from the lumbar to the
+    thoracic joint, with its left axis halfway between the pelvis's and the thorax's.
     """
     m = {n: markers[:, i] for i, n in enumerate(names)}
     r_hip, l_hip = harrington_hip_centres(m["LASI"], m["RASI"], m["LPSI"], m["RPSI"])
@@ -140,10 +145,14 @@ def driveline_segments(markers: np.ndarray, names: list[str], rate_hz: float) ->
     )
     rot["pelvis"], origin["pelvis"], end["pelvis"] = pelvis_rot, (r_hip + l_hip) / 2, pelvis_centre
 
-    torso_up = neck - (m["T10"] + m["STRN"]) / 2
-    torso_ant = (m["CLAV"] + m["STRN"] - m["C7"] - m["T10"]) / 2
-    torso_rot = frame_from_z_y(torso_up, np.cross(torso_up, torso_ant))
-    rot["torso"], origin["torso"], end["torso"] = torso_rot, pelvis_centre, neck
+    mid_trunk = (m["T10"] + m["STRN"]) / 2
+    thorax_up = neck - mid_trunk
+    thorax_ant = (m["CLAV"] + m["STRN"] - m["C7"] - m["T10"]) / 2
+    torso_rot = frame_from_z_y(thorax_up, np.cross(thorax_up, thorax_ant))
+    rot["thorax"], origin["thorax"], end["thorax"] = torso_rot, mid_trunk, neck
+    left = pelvis_rot[..., 1] + torso_rot[..., 1]
+    rot["lumbar"] = frame_from_z_y(mid_trunk - pelvis_centre, left)
+    origin["lumbar"], end["lumbar"] = pelvis_centre, mid_trunk
 
     head_c = (m["LFHD"] + m["RFHD"] + m["LBHD"] + m["RBHD"]) / 4
     head_ant = (m["LFHD"] + m["RFHD"] - m["LBHD"] - m["RBHD"]) / 2

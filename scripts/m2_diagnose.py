@@ -165,12 +165,14 @@ def _shift_com(segs, name: str, dz: float) -> None:
 
 
 _PERTURB = {
-    "torso_mass_-10pct_to_legs": lambda s, m: _move_mass(s, "torso", ["r_thigh", "l_thigh"], 0.10),
-    "torso_com_up_3cm": lambda s, m: _shift_com(s, "torso", 0.03),
-    "torso_com_down_3cm": lambda s, m: _shift_com(s, "torso", -0.03),
-    "arm_mass_+20pct_from_torso": lambda s, m: _move_mass(
-        s, "torso", ["r_upper_arm", "r_forearm", "r_hand", "l_upper_arm", "l_forearm", "l_hand"],
-        0.2 * _arm_mass(s) / next(x for x in s if x.name == "torso").mass,
+    "thorax_mass_-10pct_to_legs": lambda s, m: _move_mass(
+        s, "thorax", ["r_thigh", "l_thigh"], 0.10
+    ),
+    "thorax_com_up_3cm": lambda s, m: _shift_com(s, "thorax", 0.03),
+    "thorax_com_down_3cm": lambda s, m: _shift_com(s, "thorax", -0.03),
+    "arm_mass_+20pct_from_thorax": lambda s, m: _move_mass(
+        s, "thorax", ["r_upper_arm", "r_forearm", "r_hand", "l_upper_arm", "l_forearm", "l_hand"],
+        0.2 * _arm_mass(s) / next(x for x in s if x.name == "thorax").mass,
     ),
 }  # fmt: skip
 

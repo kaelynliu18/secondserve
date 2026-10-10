@@ -37,7 +37,8 @@ def test_harrington_known_answer() -> None:
 def _toy_segments(mass: float = 70.0) -> list[BodySegment]:
     """A plausible standing body built by hand: limbs hang along -z."""
     off = {
-        "torso": [0, 0, 0.1], "head": [0, 0, 0.5], "r_upper_arm": [0, -0.18, 0.45],
+        "lumbar": [0, 0, 0.1], "thorax": [0, 0, 0.25], "head": [0, 0, 0.25],
+        "r_upper_arm": [0, -0.18, 0.45],
         "l_upper_arm": [0, 0.18, 0.45], "r_forearm": [0, 0, -0.3], "l_forearm": [0, 0, -0.3],
         "r_hand": [0, 0, -0.26], "l_hand": [0, 0, -0.26], "r_thigh": [0, -0.09, 0],
         "l_thigh": [0, 0.09, 0], "r_shank": [0, 0, -0.43], "l_shank": [0, 0, -0.43],
@@ -46,8 +47,8 @@ def _toy_segments(mass: float = 70.0) -> list[BodySegment]:
     segs = []
     for name, parent, joint in TREE:
         end = np.array([0.15, 0, 0]) if name.endswith("foot") else np.array([0, 0, -0.3])
-        if name in ("torso", "head", "pelvis"):
-            end = np.array([0, 0, 0.3])
+        if name in ("lumbar", "thorax", "head", "pelvis"):
+            end = np.array([0, 0, 0.25])
         m = mass / len(TREE)
         segs.append(
             BodySegment(name, parent, joint, np.array(off.get(name, [0, 0, 0]), float), end, m,

@@ -15,13 +15,18 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from secondserve.athlete.anthropometry import DE_LEVA_MALE, PELVIS_MASS_FRAC, TORSO_MASS_FRAC
+from secondserve.athlete.anthropometry import (
+    DE_LEVA_MALE,
+    LUMBAR_MASS_FRAC,
+    PELVIS_MASS_FRAC,
+    THORAX_MASS_FRAC,
+)
 from secondserve.athlete.segments import TREE, SegmentPoses
 
 # Intrinsic hinge order per joint. Chosen so the middle (gimbal-lock) angle stays small in
 # a serve or pitch: e.g. the shoulder abducts first and twists last.
 EULER_ORDER: dict[str, str] = {
-    "lumbar": "YXZ", "neck": "YXZ",
+    "lumbar": "YXZ", "thoracic": "YXZ", "neck": "YXZ",
     "r_elbow": "YXZ", "l_elbow": "YXZ", "r_wrist": "YXZ", "l_wrist": "YXZ",
     "r_hip": "YXZ", "l_hip": "YXZ", "r_knee": "YXZ", "l_knee": "YXZ",
     "r_ankle": "YXZ", "l_ankle": "YXZ",
@@ -70,8 +75,9 @@ def build_segments(poses: SegmentPoses, mass_kg: float) -> list[BodySegment]:
         kind = name.split("_", 1)[-1]
         if name == "pelvis":
             m, com, p = PELVIS_MASS_FRAC * mass_kg, 0.5 * end, DE_LEVA_MALE["trunk"]
-        elif name == "torso":
-            m, com, p = TORSO_MASS_FRAC * mass_kg, 0.5 * end, DE_LEVA_MALE["trunk"]
+        elif name in ("lumbar", "thorax"):
+            frac = LUMBAR_MASS_FRAC if name == "lumbar" else THORAX_MASS_FRAC
+            m, com, p = frac * mass_kg, 0.5 * end, DE_LEVA_MALE["trunk"]
         elif name == "head":
             m, com, p = DE_LEVA_MALE["head"].mass_frac * mass_kg, end.copy(), DE_LEVA_MALE["head"]
         else:
