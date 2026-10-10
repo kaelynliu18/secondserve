@@ -164,10 +164,16 @@ def _git(*args: str) -> str:
 
 
 def git_state() -> tuple[str, bool]:
-    """Return (short commit hash, tracked files have uncommitted changes)."""
-    return _git("rev-parse", "--short", "HEAD"), bool(
-        _git("status", "--porcelain", "--untracked-files=no")
-    )
+    """Return (short commit hash, tracked inputs have uncommitted changes).
+
+    Outputs (`results/`, `media/`, `RESULTS.md`) are not inputs and are ignored, so
+    several runs in a row do not mark each other dirty.
+    """
+    status = _git(
+        "status", "--porcelain", "--untracked-files=no", "--",
+        ".", ":!results", ":!media", ":!RESULTS.md",
+    )  # fmt: skip
+    return _git("rev-parse", "--short", "HEAD"), bool(status)
 
 
 def _slug(text: str) -> str:
