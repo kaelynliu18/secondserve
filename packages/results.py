@@ -164,8 +164,10 @@ def _git(*args: str) -> str:
 
 
 def git_state() -> tuple[str, bool]:
-    """Return (short commit hash, working tree has uncommitted changes)."""
-    return _git("rev-parse", "--short", "HEAD"), bool(_git("status", "--porcelain"))
+    """Return (short commit hash, tracked files have uncommitted changes)."""
+    return _git("rev-parse", "--short", "HEAD"), bool(
+        _git("status", "--porcelain", "--untracked-files=no")
+    )
 
 
 def _slug(text: str) -> str:
