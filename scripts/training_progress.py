@@ -34,7 +34,10 @@ def main() -> None:
     print(f"progress: {last['steps'] / 1e6:.1f}M of {total / 1e6:.0f}M steps "
           f"({100 * last['steps'] / total:.0f}%), {last['wall_s'] / 60:.0f} min elapsed, "
           f"about {left_h:.1f} h left at {rate:,.0f} steps/s")  # fmt: skip
-    print(f"helper force: {100 * last['helper']:.0f}% (reaches 0% halfway)")
+    print(f"helper force: {100 * last['helper']:.0f}% (lowered only while most episodes succeed)")
+    if "action_mean_abs" in last:
+        print(f"policy output size: mean |action| {last['action_mean_abs']:.2f} "
+              "(should stay well below 1; near 1 means saturation)")  # fmt: skip
     print(f"training episodes: {last['ep_len']:.0f} control steps on average before falling "
           "or reaching the end of the clip")  # fmt: skip
     print("\nno-helper test (every 10 updates): goal = 100% survived, joint error under 5 deg")

@@ -113,3 +113,33 @@ def test_unstable_step_ends_the_episode() -> None:
     env.d.qvel[:] = 1e12  # force a numerical blow-up
     _, r, done, info = env.step(np.zeros(env.n_act))
     assert done and info.get("unstable") and r == 0.0
+
+
+class _ZeroIsBest:
+    """Known answer: any action away from zero is penalised, with noisy rewards."""
+
+    obs_dim, n_act = 4, 8
+
+    def __init__(self, seed: int) -> None:
+        self.helper_scale = 1.0
+        self.rng = np.random.default_rng(seed)
+
+    def reset(self) -> np.ndarray:
+        return self.rng.normal(size=4).astype(np.float32)
+
+    def step(self, a: np.ndarray):
+        r = float(1.0 - 0.1 * np.sum(a**2) + 0.5 * self.rng.normal())
+        return self.reset(), r, True, {}
+
+
+def test_ppo_keeps_outputs_near_a_zero_optimum() -> None:
+    # Sanity check only: outputs stay near the optimum (zero) under noisy rewards and small
+    # exploration noise. It does NOT reproduce the saturation seen on the tracker (the old
+    # tanh design passes it too); that is checked on the real clip (decision 014).
+    cfg = PPOConfig(n_envs=16, rollout_steps=16, total_steps=16 * 16 * 80, epochs=5,
+                    minibatches=4, hidden=(32, 32), init_log_std=-2.3,
+                    final_log_std=-3.2)  # fmt: skip
+    net, norm = train(_ZeroIsBest, cfg, log=lambda s: None)
+    obs = np.random.default_rng(1).normal(size=(64, 4))
+    a = net.act(norm(obs), deterministic=True)
+    assert np.abs(a).mean() < 0.2 and np.abs(a).max() < 1.0, np.abs(a).mean()

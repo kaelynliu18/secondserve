@@ -1,11 +1,15 @@
 """Minimal PPO (Schulman et al. 2017) for the tracking environment, CleanRL-style.
 
-Gaussian policy with a tanh-bounded mean and a fixed exploration std that decays on a
-schedule (as in DeepMimic), separate value network, GAE, clipped surrogate, running
-observation normalisation. A learned std drifted upward in the first long run (0.37 to
-0.68 by 25M steps): with actions clipped in the environment, extra noise cost nothing
-(decision 014). Environments step in worker processes
-(`VecEnv`), or in-process when n_workers = 0 (tests, tiny runs).
+Gaussian policy with a linear mean kept near [-1, 1] by a soft bound penalty and a fixed
+exploration std that decays on a schedule (both as in DeepMimic); KL early stopping,
+separate value network, GAE, clipped surrogate, running observation normalisation.
+
+History (decision 014): a learned std drifted upward in the first long run (0.37 to 0.68
+by 25M steps), since with actions clipped in the environment extra noise cost nothing. A
+tanh-bounded mean was tried next and failed worse: once an output saturated its gradient
+vanished, and PPO drove all 48 outputs to +-1 within 1M steps.
+
+Environments step in worker processes (`VecEnv`), or in-process when n_workers = 0.
 """
 
 from __future__ import annotations
@@ -27,7 +31,9 @@ class PPOConfig:
     total_steps: int = 50_000
     epochs: int = 5
     minibatches: int = 4
-    lr: float = 3e-4
+    lr: float = 1e-4
+    target_kl: float = 0.02  # stop an update's epochs early past this approximate KL
+    bound_coef: float = 10.0  # penalty on policy means beyond +-1
     gamma: float = 0.99
     gae_lambda: float = 0.95
     clip: float = 0.2
@@ -81,7 +87,7 @@ class ActorCritic(nn.Module):
         self.register_buffer("log_std", torch.full((act_dim,), cfg.init_log_std))
 
     def mean(self, obs: torch.Tensor) -> torch.Tensor:
-        return torch.tanh(self.pi(obs))
+        return self.pi(obs)
 
     def dist(self, obs: torch.Tensor) -> torch.distributions.Normal:
         return torch.distributions.Normal(self.mean(obs), self.log_std.exp())
@@ -211,12 +217,14 @@ def train(
         buf_lp, buf_r, buf_d, buf_v = (np.zeros((T, N), np.float32) for _ in range(4))
         boot = np.zeros((T, N), np.float32)  # value of the final obs at time-limit truncation
         finished_ret, finished_len = [], []
+        mean_abs = np.zeros((T, N), np.float32)
         for t in range(T):
             o = norm(obs_raw)
             with torch.no_grad():
                 ot = torch.as_tensor(o)
                 dist = net.dist(ot)
                 a = dist.sample()
+                mean_abs[t] = dist.mean.abs().mean(-1).numpy()
                 buf_lp[t] = dist.log_prob(a).sum(-1).numpy()
                 buf_v[t] = net.v(ot).squeeze(-1).numpy()
             buf_o[t], buf_a[t] = o, a.numpy()
@@ -256,27 +264,37 @@ def train(
         b_lp, b_adv, b_ret = (torch.as_tensor(x.reshape(-1)) for x in (buf_lp, adv, ret))
         idx = np.arange(T * N)
         mb = T * N // cfg.minibatches
+        kl, epochs_run = 0.0, 0
         for _ in range(cfg.epochs):
             np.random.shuffle(idx)
+            kls = []
             for s in range(0, T * N, mb):
                 j = idx[s : s + mb]
                 dist = net.dist(b_o[j])
                 lp = dist.log_prob(b_a[j]).sum(-1)
-                ratio = (lp - b_lp[j]).exp()
+                log_ratio = lp - b_lp[j]
+                ratio = log_ratio.exp()
                 a_n = (b_adv[j] - b_adv[j].mean()) / (b_adv[j].std() + 1e-8)
                 pg = -torch.min(ratio * a_n, ratio.clamp(1 - cfg.clip, 1 + cfg.clip) * a_n).mean()
                 vl = ((net.v(b_o[j]).squeeze(-1) - b_ret[j]) ** 2).mean()
-                loss = pg + cfg.value_coef * vl
+                bound = (torch.relu(dist.mean.abs() - 1.0) ** 2).sum(-1).mean()
+                loss = pg + cfg.value_coef * vl + cfg.bound_coef * bound
                 opt.zero_grad()
                 loss.backward()
                 nn.utils.clip_grad_norm_(net.parameters(), cfg.max_grad_norm)
                 opt.step()
+                with torch.no_grad():
+                    kls.append(float(((ratio - 1) - log_ratio).mean()))
+            kl, epochs_run = float(np.mean(kls)), epochs_run + 1
+            if kl > cfg.target_kl:
+                break
         stats = {
             "update": update + 1, "steps": (update + 1) * T * N, "helper": round(helper, 3),
             "ep_return": float(np.mean(finished_ret)) if finished_ret else float("nan"),
             "ep_len": float(np.mean(finished_len)) if finished_len else float("nan"),
             "reward": float(buf_r.mean()), "log_std": float(net.log_std.mean()),
-            "fall_rate": float(fall_rate),
+            "fall_rate": float(fall_rate), "kl": kl, "epochs_run": epochs_run,
+            "action_mean_abs": float(mean_abs.mean()),
         }  # fmt: skip
         if evaluate and ((update + 1) % eval_every == 0 or update == n_updates - 1):
             stats.update(evaluate(net, norm, update + 1))
