@@ -1,0 +1,92 @@
+"""Tracking environment and PPO: shapes, determinism, termination, and a known-answer task."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from secondserve.sim.env import TrackingEnv
+from secondserve.sim.ppo import PPOConfig, RunningNorm, train
+from secondserve.sim.tracking import Reference, build_sim_model, dof_names, foot_contacts
+from tests.test_body_model import _toy_segments
+from tests.test_tracking import _kin_model, _smooth_motion
+
+
+def _env(seed: int = 0) -> TrackingEnv:
+    kin = _kin_model()
+    q = _smooth_motion(kin, T=60)
+    q[:, 2] = 0.95  # standing height for the toy body (legs ~0.85 m, soles below)
+    ref = Reference.from_qpos(kin, q, 120.0)
+    segs = _toy_segments()
+    ceil = {n: 200.0 for n in dof_names(kin) if not n.startswith("root_")}
+    sim = build_sim_model(segs, ceil, foot_contacts(kin, q, segs), timestep=1 / 1200)
+    ends = {"l_hand": ("l_hand", np.array([0, 0, -0.3])), "r_foot": ("r_foot", np.zeros(3))}
+    return TrackingEnv(sim, ref, ends, seed=seed)
+
+
+def test_env_shapes_and_deterministic_reset() -> None:
+    env = _env()
+    o1 = env.reset(start_frame=0)
+    assert o1.shape == (env.obs_dim,) and o1.dtype == np.float32
+    a = np.zeros(env.n_act)
+    o, r, d, info = env.step(a)
+    assert o.shape == o1.shape and np.isfinite(o).all() and np.isfinite(r)
+    o2 = env.reset(start_frame=0)
+    assert np.allclose(o1, o2)
+
+
+def test_env_terminates_when_pushed_away() -> None:
+    env = _env()
+    env.reset(start_frame=0)
+    a = np.zeros(env.n_act)
+    a[-6:-3] = [1.0, 0, 0]  # full sideways helper force
+    done, n = False, 0
+    while not done and n < 200:
+        _, _, done, info = env.step(a)
+        n += 1
+    assert info["terminated"]
+
+
+class _Bandit:
+    """Known answer: reward is highest at action = 0.3 in every dimension."""
+
+    obs_dim, n_act = 3, 2
+
+    def __init__(self, seed: int) -> None:
+        self.helper_scale = 1.0
+
+    def reset(self) -> np.ndarray:
+        return np.zeros(3, np.float32)
+
+    def step(self, a: np.ndarray):
+        return np.zeros(3, np.float32), float(-np.sum((a - 0.3) ** 2)), True, {}
+
+
+def test_ppo_learns_a_bandit() -> None:
+    cfg = PPOConfig(n_envs=16, rollout_steps=16, total_steps=16 * 16 * 60, epochs=4,
+                    minibatches=4, lr=3e-3, hidden=(16,), init_log_std=-0.5)  # fmt: skip
+    net, norm = train(_Bandit, cfg, log=lambda s: None)
+    a = net.act(norm(np.zeros((1, 3))), deterministic=True)[0]
+    assert np.allclose(a, 0.3, atol=0.1), a
+
+
+def test_running_norm_matches_batch_statistics() -> None:
+    rng = np.random.default_rng(0)
+    x = rng.normal(3.0, 2.0, (1000, 4))
+    n = RunningNorm(4)
+    for chunk in np.array_split(x, 7):
+        n.update(chunk)
+    assert np.allclose(n.mean, x.mean(0), atol=1e-3) and np.allclose(n.var, x.var(0), rtol=1e-2)
+
+
+def test_every_joint_dof_has_a_motor() -> None:
+    env = _env()
+    assert env.m.nu == len(env.joint_dofs)
+    assert sorted(env.act_dof.tolist()) == env.joint_dofs.tolist()
+
+
+def test_unstable_step_ends_the_episode() -> None:
+    env = _env()
+    env.reset(start_frame=0)
+    env.d.qvel[:] = 1e12  # force a numerical blow-up
+    _, r, done, info = env.step(np.zeros(env.n_act))
+    assert done and info.get("unstable") and r == 0.0

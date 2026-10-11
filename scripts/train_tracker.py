@@ -1,0 +1,133 @@
+"""Train a tracking policy on one public clip (M3). CPU tiny config first, always.
+
+Usage:
+    uv run python scripts/train_tracker.py --clip bath:39 --config tiny
+    uv run python scripts/train_tracker.py --clip bath:39 --config full --workers 32
+
+Writes runs/<clip>_<config>/ (not in git): log.jsonl, policy.pt, eval.json. Evaluation is a
+deterministic rollout from the first frame with the pelvis helper at zero: survival
+fraction, mean joint-angle error (deg), helper, and racket-head speed at contact.
+"""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import json
+import time
+
+import numpy as np
+import torch
+
+from secondserve.paths import REPO_ROOT
+from secondserve.sim.clips import Clip, bath_clip
+from secondserve.sim.env import TrackingEnv
+from secondserve.sim.ppo import ActorCritic, PPOConfig, RunningNorm, train
+from secondserve.sim.tracking import joint_angle_error, point_speed
+
+CONFIGS = {
+    # Runs end to end on a laptop CPU in a few minutes; checks the pipeline, not quality.
+    "tiny": PPOConfig(
+        n_envs=4, n_workers=0, rollout_steps=64, total_steps=8_192, minibatches=4, hidden=(64, 64)
+    ),  # fmt: skip
+    # A few minutes to an hour on a laptop: does learning start at all?
+    "medium": PPOConfig(
+        n_envs=32,
+        n_workers=8,
+        rollout_steps=64,
+        total_steps=2_000_000,
+        minibatches=8,
+        hidden=(256, 256),
+    ),  # fmt: skip
+    # Single-clip tracking; size to be confirmed on the GPU VM before a long run.
+    "full": PPOConfig(
+        n_envs=128,
+        n_workers=32,
+        rollout_steps=64,
+        total_steps=100_000_000,
+        minibatches=8,
+        hidden=(512, 256),
+    ),  # fmt: skip
+}
+
+
+def load_clip(spec: str) -> Clip:
+    kind, ident = spec.split(":")
+    if kind == "bath":
+        return bath_clip(int(ident))
+    raise ValueError(f"unknown clip kind {kind!r}")
+
+
+def make_env(seed: int, spec: str) -> TrackingEnv:
+    c = load_clip(spec)
+    return TrackingEnv(c.sim, c.ref, c.end_points, seed=seed)
+
+
+def evaluate(clip: Clip, env: TrackingEnv, net: ActorCritic, norm: RunningNorm) -> dict:
+    """Deterministic rollout from frame 0 with the helper at zero."""
+    saved = env.helper_scale
+    env.helper_scale = 0.0
+    obs = env.reset(start_frame=0)
+    qs, times, done, info = [env.d.qpos.copy()], [env.time], False, {}
+    while not done:
+        obs, _, done, info = env.step(net.act(norm(obs[None]), deterministic=True)[0])
+        qs.append(env.d.qpos.copy())
+        times.append(env.time)
+    env.helper_scale = saved
+    qs = np.array(qs)
+    frames = np.round(np.array(times) * clip.ref.rate_hz).astype(int)
+    q_ref = clip.ref.qpos[frames]
+    err = np.degrees(joint_angle_error(clip.sim, qs, q_ref))
+    out = {
+        "eval_survival": float(times[-1] / clip.ref.duration),
+        "eval_fell": bool(info.get("terminated", False)),
+        "eval_joint_err_deg": float(err.mean()),
+    }
+    if clip.racket_head is not None and frames[-1] > clip.contact_frame:
+        k = int(np.argmin(np.abs(frames - clip.contact_frame)))
+        dt = 1.0 / env.cfg.control_hz
+        v_sim = point_speed(clip.sim, qs, *clip.racket_head, 1.0 / dt)[k]
+        v_ref = point_speed(clip.sim, clip.ref.qpos, *clip.racket_head, clip.ref.rate_hz)
+        out["eval_racket_speed_sim"] = float(v_sim)
+        out["eval_racket_speed_ref"] = float(v_ref[clip.contact_frame])
+    return out
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--clip", default="bath:39")
+    parser.add_argument("--config", choices=list(CONFIGS), default="tiny")
+    parser.add_argument("--workers", type=int, default=None, help="override worker processes")
+    parser.add_argument("--steps", type=int, default=None, help="override total steps")
+    args = parser.parse_args()
+    cfg = CONFIGS[args.config]
+    if args.workers is not None:
+        cfg.n_workers = args.workers
+    if args.steps is not None:
+        cfg.total_steps = args.steps
+    run_dir = REPO_ROOT / "runs" / f"{args.clip.replace(':', '_')}_{args.config}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    clip = load_clip(args.clip)
+    eval_env = TrackingEnv(clip.sim, clip.ref, clip.end_points, seed=10_000)
+    log_f = (run_dir / "log.jsonl").open("w")
+    t0 = time.time()
+
+    def log(stats: dict) -> None:
+        stats["wall_s"] = round(time.time() - t0, 1)
+        log_f.write(json.dumps(stats) + "\n")
+        log_f.flush()
+        print({k: (round(v, 4) if isinstance(v, float) else v) for k, v in stats.items()})
+
+    net, norm = train(
+        functools.partial(make_env, spec=args.clip), cfg, log,
+        evaluate=lambda n, z, u: evaluate(clip, eval_env, n, z), eval_every=10,
+    )  # fmt: skip
+    torch.save({"net": net.state_dict(), "norm_mean": norm.mean, "norm_var": norm.var,
+                "config": vars(cfg), "clip": args.clip}, run_dir / "policy.pt")  # fmt: skip
+    final = evaluate(clip, eval_env, net, norm)
+    (run_dir / "eval.json").write_text(json.dumps(final, indent=2) + "\n")
+    print("final eval (helper 0):", final)
+
+
+if __name__ == "__main__":
+    main()
