@@ -1,0 +1,58 @@
+# 014: Learned tracking policy design (M3)
+
+Date: 2026-10-10. Status: accepted (judgement delegated by the user); training scale open.
+
+## Choice
+
+DeepMimic-style single-clip tracking (Peng et al. 2018) on the personal body, with
+residual force control (Yuan and Kitani 2020) as a curriculum.
+
+- Policy: Gaussian MLP, PPO (`sim/ppo.py`, own ~250-line implementation, CleanRL-style).
+- Action: PD-target offsets on the next reference pose for every joint dof (90 Hz).
+- Joint torque: PD with gains scaled by each dof's effective inertia (critically damped,
+  40 rad/s). The stiffness and reference-velocity part is clipped at the dof's ceiling,
+  so torque = activation x ceiling (design 6.4). Damping is integrated implicitly by
+  MuJoCo (joint damping, implicitfast).
+- Helper: automatic, not a policy action. Soft PD (10 rad/s) on the pelvis toward the
+  reference plus gravity compensation, scaled by a factor annealed from 1 to 0 over the
+  first half of training. Evaluation is always with the helper at zero.
+- Reward: exp-kernels on joint pose, joint velocity, end points (racket head or ball,
+  hands, feet, head) and centre of mass. Episodes start at a random reference frame and
+  end when the pelvis or an end point is 0.5 m off.
+- Simulation: 1/900 s timestep (as accurate as 1/1800 s on the serve: 0.064 vs 0.051 deg
+  under full-help computed torque).
+- Ceilings: M3 placeholders (1.5x the peak inverse-dynamics torque on the clip, with
+  body-weight floors for legs and trunk). Not the what-if strength model.
+
+## What changed during development, and why
+
+1. Gains proportional to torque ceilings were unstable on the hand and racket (natural
+   frequency near 460 rad/s at a 1/1800 s step): gains are now inertia-scaled.
+2. PD damping toward zero velocity saturated motors on a fast clip: it now damps toward
+   the reference velocity.
+3. A helper the policy had to learn to use gave almost no support early on (episodes of
+   19 control steps at helper scale 1). After 2M steps (10 min, laptop): episodes about
+   40 steps, survival from the clip start with no helper 40%, 17 deg joint error.
+   Replaced by the automatic helper.
+4. Explicit PD damping went unstable once the helper unloaded the feet (the floating
+   base makes distal joints far lighter than their mass-matrix diagonal): damping is now
+   implicit. The implicit damping torque is not clipped at the ceiling; it only removes
+   energy, so it cannot add power the body lacks.
+5. MuJoCo silently resets the state after a numerical blow-up; such steps now end the
+   episode.
+
+## Laptop result with the final design (Bath serve 39, 2M steps, 6.7 min, 8 workers)
+
+- Episodes during the helper curriculum reached 50 to 58 control steps (previous design
+  about 40); about 5,000 control steps per second.
+- Evaluation from the clip start with no helper, last 10 checks: survival 26% to 85% of
+  the clip, mean joint error 17 to 24 deg. The final checkpoint: 26%, 22 deg.
+- So: learning, but far from a twin that tracks the serve (target under 5 deg, no
+  helper). The policy stays up longer partly by drifting off the reference.
+
+## Open
+
+The budget needed is not known; single-clip trackers of this kind typically need tens
+of millions of samples. Next: a 100M-step run on a many-core cloud VM
+(`docs/cloud_training.md`), with evaluation every 10 updates to show whether joint error
+falls once survival is reached.
