@@ -41,13 +41,16 @@ def main() -> None:
     print(f"training episodes: {last['ep_len']:.0f} control steps on average before falling "
           "or reaching the end of the clip")  # fmt: skip
     print("\nno-helper test (every 10 updates): goal = 100% survived, joint error under 5 deg")
-    print(f"{'steps':>8} {'helper':>7} {'survived':>9} {'joint err':>10}")
+    print(f"{'steps':>8} {'helper':>7} {'survived':>9} {'joint err':>10}   "
+          f"{'at training helper: survived':>28}")  # fmt: skip
     stride = max(1, len(evals) // 15)
     for r in evals[::stride] + (
         [evals[-1]] if evals and evals[-1] is not evals[::stride][-1] else []
     ):
         steps, helper, surv = r["steps"] / 1e6, 100 * r["helper"], 100 * r["eval_survival"]
-        print(f"{steps:7.1f}M {helper:6.0f}% {surv:8.0f}% {r['eval_joint_err_deg']:9.1f}°")
+        at = r.get("eval_survival_at_train_helper")
+        at_s = f"{100 * at:27.0f}%" if at is not None else ""
+        print(f"{steps:7.1f}M {helper:6.0f}% {surv:8.0f}% {r['eval_joint_err_deg']:9.1f}°   {at_s}")
     if args.plot and evals:
         import matplotlib
 

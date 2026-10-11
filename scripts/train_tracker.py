@@ -67,10 +67,12 @@ def make_env(seed: int, spec: str) -> TrackingEnv:
     return TrackingEnv(c.sim, c.ref, c.end_points, seed=seed)
 
 
-def evaluate(clip: Clip, env: TrackingEnv, net: ActorCritic, norm: RunningNorm) -> dict:
-    """Deterministic rollout from frame 0 with the helper at zero."""
+def evaluate(
+    clip: Clip, env: TrackingEnv, net: ActorCritic, norm: RunningNorm, helper: float = 0.0
+) -> dict:
+    """Deterministic rollout from frame 0 with the helper at `helper` (0 for the twin)."""
     saved = env.helper_scale
-    env.helper_scale = 0.0
+    env.helper_scale = helper
     obs = env.reset(start_frame=0)
     qs, times, done, info = [env.d.qpos.copy()], [env.time], False, {}
     while not done:
@@ -126,7 +128,10 @@ def main() -> None:
     log_f = (run_dir / "log.jsonl").open("w")
     t0 = time.time()
 
+    current_helper = [1.0]
+
     def log(stats: dict) -> None:
+        current_helper[0] = stats.get("helper", current_helper[0])
         stats["wall_s"] = round(time.time() - t0, 1)
         log_f.write(json.dumps(stats) + "\n")
         log_f.flush()
@@ -139,7 +144,12 @@ def main() -> None:
 
     net, norm = train(
         functools.partial(make_env, spec=args.clip), cfg, log,
-        evaluate=lambda n, z, u: evaluate(clip, eval_env, n, z), eval_every=10,
+        evaluate=lambda n, z, u: {
+            **evaluate(clip, eval_env, n, z),
+            **{f"{k}_at_train_helper": v for k, v in evaluate(
+                clip, eval_env, n, z, helper=current_helper[0]).items()},
+        },
+        eval_every=10,
         checkpoint=lambda n, z, u: save(n, z, u, "checkpoint.pt"), checkpoint_every=50,
     )  # fmt: skip
     save(net, norm, -1)

@@ -105,3 +105,24 @@ whether a policy could carry the weight on its feet.
 Remaining Bath limit: with one marker per foot, the back ankle still sweeps about 140 deg
 in 0.1 s at push-off (38 rad/s), an artefact of inferring foot pitch from one marker. The
 athlete's capture needs heel and toe points.
+
+## Further fixes found by medium checks (same restructure)
+
+- Random exploration blew up the simulation in 20 of 30 episodes: the policy's raw residual
+  torque (fraction of each ceiling) drove light dofs such as the racket's twist to about
+  18,000 rad/s^2. The policy now outputs target offsets inside the computed-torque law
+  (0.15 rad per unit), which the model turns into torque in proportion to each dof's
+  inertia.
+- The hand is a light link between the forearm and the racket, so wrist and grip dofs
+  were still numerically fragile. A small armature (0.001 kg m^2) and passive damping
+  (0.05 N m s/rad) on those dofs, integrated implicitly, cut blow-ups to 3 of 30 random
+  episodes and leave zero-action tracking unchanged (whole serve, reward 0.986).
+- Exploration noise is scaled to the new action units (std 0.10 decaying to 0.04): at 0.37
+  the racket head drifted off in about 10 control steps even with full help; at 0.10 random
+  episodes last about 78.
+- With a tanh-bounded mean, training started well (0.3M steps: reward 0.88, 22-33% of
+  episodes ending early, helper 1.00 to 0.92) and then collapsed (97% ending early, reward
+  0.41): the trained policy had every one of its 48 outputs at +-1, while zero action still
+  tracked the whole serve at 92% helper. A saturated tanh has no gradient, so PPO could not
+  pull outputs back. Now: linear mean with a soft bound penalty (DeepMimic's), KL early
+  stopping (0.02), learning rate 1e-4, and the mean |action| logged every update.
