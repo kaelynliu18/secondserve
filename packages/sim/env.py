@@ -34,7 +34,7 @@ G = 9.81
 class EnvConfig:
     control_hz: float = 90.0
     ct_bandwidth: float = 2 * np.pi * 8  # rad/s, computed-torque feedback (Kp = w^2, Kd = 2w)
-    residual_frac: float = 0.3  # policy residual torque at |action| = 1, fraction of ceiling
+    action_scale: float = 0.15  # rad of target offset per unit action (inside computed torque)
     helper_force_cap_bw: float = 3.0  # cap on the helper force, body weights
     helper_torque_cap_bw_m: float = 1.0  # cap on the helper torque, body weight x metres
     term_dist: float = 0.5
@@ -96,12 +96,13 @@ class TrackingEnv:
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, dict]:
         a = np.clip(action, -1.0, 1.0)
-        residual = self.cfg.residual_frac * self.ceiling * a
+        offset = np.zeros(self.m.nv)
+        offset[self.joint_dofs] = self.cfg.action_scale * a
         t_next = self.time + self.ctrl_dt
         bad_before = self._bad_count()
         for k in range(self.substeps):
-            tau = self._computed_torque(self.time + k * self.m.opt.timestep)
-            self.d.ctrl[:] = np.clip((tau[self.act_dof] + residual) / self.ceiling, -1.0, 1.0)
+            tau = self._computed_torque(self.time + k * self.m.opt.timestep, offset)
+            self.d.ctrl[:] = np.clip(tau[self.act_dof] / self.ceiling, -1.0, 1.0)
             helper = self._cap_helper(self.helper_scale * tau[self.root])
             self.d.qfrc_applied[:] = 0.0
             self.d.qfrc_applied[self.root] = helper
@@ -136,7 +137,7 @@ class TrackingEnv:
         )
 
     # -- reward and observation -----------------------------------------------------------
-    def _computed_torque(self, t: float) -> np.ndarray:
+    def _computed_torque(self, t: float, offset: np.ndarray | None = None) -> np.ndarray:
         """Generalised force (nv,) that gives the reference acceleration plus PD feedback at
         the current state, from rigid-body inverse dynamics without contact. Joint part:
         feed-forward for the motors; root part: the force the helper may supply. The ground
@@ -146,6 +147,8 @@ class TrackingEnv:
         q_r, v_r, a_r = self.ref.at(self.m, t)
         e = np.zeros(self.m.nv)
         mujoco.mj_differentiatePos(self.m, e, 1.0, self.d.qpos, q_r)
+        if offset is not None:
+            e += offset  # the policy's target offset, turned into torque by the model
         w = self.cfg.ct_bandwidth
         saved = self.d.qacc.copy()
         flags = self.m.opt.disableflags

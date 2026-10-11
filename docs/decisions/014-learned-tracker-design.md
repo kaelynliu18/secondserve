@@ -73,3 +73,35 @@ Fixes:
 3. Action scale 0.5 to 0.25 rad per unit.
 4. The helper goes down only while fewer than half of training episodes fall, and never
    faster than the linear schedule (performance-gated curriculum).
+
+## Second restructure (user approved): residual policy over computed torque
+
+Medium check of the first fixes (3M steps): exploration std decayed as planned, but even
+with the helper fully on about 90% of training episodes ended early (limbs drifting more
+than 0.5 m), so the gated curriculum never lowered the helper. Computed torque with the
+real torque ceilings and full help tracked the serve to 0.5 deg: the body and ceilings
+were adequate; learning every torque through PD-target offsets was the problem.
+
+Changes:
+1. Control is a residual policy over computed torque: each physics step, rigid-body
+   inverse dynamics at the current state gives the torque for the reference acceleration
+   plus PD feedback (8 Hz); the policy adds up to 30% of each ceiling; the sum is clipped
+   at the ceiling. The helper is the root part of the same computation.
+2. The inverse dynamics leaves contact out. With soft contact in the inverse, desired
+   motions that pressed a foot into the floor produced huge contact forces and blew up
+   the serve (at 1.34 s) and a toy test. Without it: no blow-ups, and with full help and
+   zero policy output the serve is tracked for its whole length (reward 0.986).
+3. The helper is capped (3 BW force, 1 BW m torque): uncapped, it reached 200,000 N chasing
+   a reference artefact.
+4. Bath limb axes are functional (knees 0.8-2.8% of rotation off-axis, right elbow 2.5%):
+   the knee axis taken from the pelvis was wrong for the turned-out back leg and produced
+   an impossible 60 deg ankle twist. Ankle angles are low-passed at 12 Hz.
+
+Withdrawn: a computed-torque helper of about 1 BW on the serve was first read as missing
+ground support in the Bath reference. It is not evidence of that: the inverse model routes
+weight through the root whenever its contact forces fall short, which says nothing about
+whether a policy could carry the weight on its feet.
+
+Remaining Bath limit: with one marker per foot, the back ankle still sweeps about 140 deg
+in 0.1 s at push-off (38 rad/s), an artefact of inferring foot pitch from one marker. The
+athlete's capture needs heel and toe points.

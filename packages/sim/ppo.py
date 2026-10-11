@@ -33,8 +33,8 @@ class PPOConfig:
     clip: float = 0.2
     value_coef: float = 0.5
     max_grad_norm: float = 1.0
-    init_log_std: float = -1.0  # exploration std exp(-1) = 0.37 at the start
-    final_log_std: float = -2.0  # decays linearly to exp(-2) = 0.14 by the end
+    init_log_std: float = -2.3  # exploration std 0.10 at the start (actions are offsets of
+    final_log_std: float = -3.2  # 0.15 rad per unit), decaying to 0.04 by the end
     hidden: tuple[int, ...] = (512, 256)
     helper_anneal_frac: float = 0.5  # fastest the helper may go 1 -> 0 (fraction of steps)
     helper_max_fall_rate: float = 0.5  # lower the helper only while fewer episodes fall

@@ -36,6 +36,26 @@ CEILING_FLOOR_NM_PER_KG = {
 }
 
 
+# The hand is a light link between the forearm and a heavy racket; under exploration noise
+# the wrist and grip dofs went numerically unstable (20 of 30 random episodes). A small
+# armature and passive damping on those dofs, integrated implicitly, fixed it (3 of 30) and
+# leave tracking unchanged (decision 014). Both are small next to the racket's inertia about
+# the grip (swing ~0.017 kg m^2); a real grip is compliant and damped anyway.
+HAND_ARMATURE = 0.001  # kg m^2
+HAND_DAMPING = 0.05  # N m s / rad
+
+
+def _stabilise_hands(sim: mujoco.MjModel) -> None:
+    for j in range(sim.njnt):
+        name = sim.joint(j).name
+        if name.startswith(("r_wrist", "l_wrist", "grip")):
+            adr = sim.jnt_dofadr[j]
+            n = 3 if sim.jnt_type[j] == mujoco.mjtJoint.mjJNT_BALL else 1
+            sim.dof_armature[adr : adr + n] = HAND_ARMATURE
+            sim.dof_damping[adr : adr + n] = HAND_DAMPING
+    sim.opt.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
+
+
 @dataclass
 class Clip:
     """sim: MuJoCo model with floor, soles and motors. kin: kinematic model (with marker
@@ -75,6 +95,7 @@ def bath_clip(trial_id: int) -> Clip:
     ceilings = _apply_floors(torque_ceilings_from_reference(body.model, ref), mass)
     contacts = foot_contacts(body.model, body.qpos, body.segments)
     sim = build_sim_model(body.segments, ceilings, contacts, SIM_TIMESTEP, f"bath_{trial_id}")
+    _stabilise_hands(sim)
     racket = next(x for x in body.segments if x.name == "racket")
     seg = {x.name: x for x in body.segments}
     end_points = {
@@ -114,6 +135,7 @@ def driveline_clip(session_pitch: str) -> Clip:
     contacts = foot_contacts(body.model, body.qpos, body.segments, ground_slope=slope)
     sim = build_sim_model(body.segments, ceilings, contacts, SIM_TIMESTEP,
                           f"driveline_{session_pitch}", floor_slope=slope)  # fmt: skip
+    _stabilise_hands(sim)
     seg = {x.name: x for x in body.segments}
     hand = "r_hand" if p.throws == "R" else "l_hand"
     end_points = {
