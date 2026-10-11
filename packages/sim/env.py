@@ -2,10 +2,13 @@
 
 DeepMimic-style (Peng et al. 2018) on our body:
 - Action: PD-target offsets (tangent space) added to the next reference pose for every
-  joint dof, plus six pelvis "helper" channels (residual force control). Joint torque is
+  joint dof. Joint torque is
   PD to the target, clipped at each dof's ceiling, so torque = activation x ceiling.
-  The helper is scaled by `helper_scale`, annealed to zero during training; the twin is
-  evaluated with it at zero (design section 7.1).
+  A pelvis "helper" (residual force control, Yuan and Kitani 2020) is automatic, not a
+  policy output: a soft PD toward the reference pelvis pose plus gravity compensation,
+  scaled by `helper_scale`, which is annealed to zero during training; the twin is
+  evaluated with it at zero (design section 7.1). A helper the policy had to learn to use
+  gave almost no support early on (decision 014).
 - Observation: pelvis height, gravity direction and velocities in the pelvis frame,
   joint positions and velocities, clip phase, and the tangent-space error to the next
   reference pose.
@@ -34,9 +37,7 @@ class EnvConfig:
     control_hz: float = 90.0
     action_scale: float = 0.5  # rad of PD-target offset per unit action
     pd_bandwidth: float = 40.0  # rad/s; Kp = I w^2, Kd = 2 I w per dof (critically damped)
-    helper_force_bw: float = 1.0  # helper force at |action| = 1, in body weights
-    helper_torque_bw_m: float = 0.3  # helper torque at |action| = 1, body weight x metres
-    helper_penalty: float = 0.2
+    helper_bandwidth: float = 10.0  # rad/s, pelvis PD of the automatic helper
     term_dist: float = 0.5
     weights: dict[str, float] = field(
         default_factory=lambda: {"pose": 0.5, "vel": 0.05, "end": 0.25, "com": 0.2}
@@ -73,12 +74,20 @@ class TrackingEnv:
         inertia = np.diag(full)[self.act_dof]
         w = self.cfg.pd_bandwidth
         self.kp, self.kd = inertia * w**2, 2 * inertia * w
+        # Damping is integrated implicitly (joint damping + implicitfast): explicit damping
+        # went unstable once the helper lifted the feet and the floating base made distal
+        # joints far lighter than their mass-matrix diagonal. The explicit part
+        # (Kp e + Kd v_ref) is clipped at the ceiling; the implicit -Kd qdot part is not,
+        # but it only dissipates energy (decision 014).
+        model.opt.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
+        model.dof_damping[self.act_dof] = self.kd
         self.substeps = max(1, round(1.0 / (self.cfg.control_hz * model.opt.timestep)))
         self.ctrl_dt = self.substeps * model.opt.timestep
         self.end_points = end_points
         self.mass = float(model.body_subtreemass[model.body("pelvis").id])
         self.helper_scale = 1.0
-        self.n_act = len(self.joint_dofs) + 6
+        self.n_act = len(self.joint_dofs)
+        self.root_inertia = np.diag(full)[3:6]
         self.time = 0.0
         self._ref_d = mujoco.MjData(model)
         self.obs_dim = len(self._observe())
@@ -111,23 +120,15 @@ class TrackingEnv:
         t_next = self.time + self.ctrl_dt
         q_tgt, v_tgt = self._ref_state(t_next)
         offset = np.zeros(self.m.nv)
-        offset[self.joint_dofs] = self.cfg.action_scale * a[: len(self.joint_dofs)]
+        offset[self.joint_dofs] = self.cfg.action_scale * a
+        q_ref_next = q_tgt.copy()
         mujoco.mj_integratePos(self.m, q_tgt, offset, 1.0)
-        w = self.mass * G
-        helper = (
-            self.helper_scale
-            * a[len(self.joint_dofs) :]
-            * np.r_[
-                np.full(3, self.cfg.helper_force_bw * w),
-                np.full(3, self.cfg.helper_torque_bw_m * w),
-            ]
-        )
         err = np.zeros(self.m.nv)
         bad_before = self._bad_count()
         for _ in range(self.substeps):
+            helper = self._helper(q_ref_next, v_tgt)
             mujoco.mj_differentiatePos(self.m, err, 1.0, self.d.qpos, q_tgt)
-            dv = v_tgt[self.act_dof] - self.d.qvel[self.act_dof]
-            tau = self.kp * err[self.act_dof] + self.kd * dv
+            tau = self.kp * err[self.act_dof] + self.kd * v_tgt[self.act_dof]
             self.d.ctrl[:] = np.clip(tau / self.ceiling, -1.0, 1.0)
             self.d.qfrc_applied[:] = 0.0
             self.d.qfrc_applied[self.root] = helper
@@ -148,7 +149,8 @@ class TrackingEnv:
                     "pose_err": float("nan"),
                 },
             )
-        reward, info = self._reward(helper)
+        reward, info = self._reward()
+        info["helper_bw"] = float(np.linalg.norm(helper[:3]) / (self.mass * G))
         done = info["terminated"] or self.time >= self.ref.duration - self.ctrl_dt
         info["truncated"] = done and not info["terminated"]
         return self._observe(), reward, done, info
@@ -160,7 +162,19 @@ class TrackingEnv:
         )
 
     # -- reward and observation -----------------------------------------------------------
-    def _reward(self, helper: np.ndarray) -> tuple[float, dict]:
+    def _helper(self, q_ref: np.ndarray, v_ref: np.ndarray) -> np.ndarray:
+        """Pelvis generalised force (world-frame force, body-frame torque), scaled."""
+        if self.helper_scale == 0.0:
+            return np.zeros(6)
+        e = np.zeros(self.m.nv)
+        mujoco.mj_differentiatePos(self.m, e, 1.0, self.d.qpos, q_ref)
+        w = self.cfg.helper_bandwidth
+        dv = v_ref[:6] - self.d.qvel[:6]
+        force = self.mass * (w**2 * e[:3] + 2 * w * dv[:3] + np.array([0.0, 0.0, G]))
+        torque = self.root_inertia * (w**2 * e[3:6] + 2 * w * dv[3:6])
+        return self.helper_scale * np.r_[force, torque]
+
+    def _reward(self) -> tuple[float, dict]:
         q_r, v_r = self._ref_state(self.time)
         rd = self._ref_d
         rd.qpos[:], rd.qvel[:] = q_r, v_r
@@ -177,8 +191,6 @@ class TrackingEnv:
         k, w = self.cfg.kernels, self.cfg.weights
         r = (w["pose"] * np.exp(-k["pose"] * pose) + w["vel"] * np.exp(-k["vel"] * vel)
              + w["end"] * np.exp(-k["end"] * end) + w["com"] * np.exp(-k["com"] * com))  # fmt: skip
-        scale = np.r_[np.full(3, self.mass * G), np.full(3, 0.3 * self.mass * G)]
-        r -= self.cfg.helper_penalty * float(np.mean((helper / scale) ** 2))
         drift = max(np.linalg.norm(self.d.qpos[:3] - q_r[:3]),
                     float(np.max(np.linalg.norm(pts - pts_r, axis=1))))  # fmt: skip
         return float(r), {"terminated": bool(drift > self.cfg.term_dist), "pose_err": pose}

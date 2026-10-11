@@ -17,7 +17,9 @@ from secondserve.sim.tracking import (
 )
 
 TRACK_CUTOFF_HZ = 40.0  # decision 013
-SIM_TIMESTEP = 1 / 1800
+# 1/900 s reproduces the Bath serve as well as 1/1800 (full-help computed torque: joint
+# error 0.064 vs 0.051 deg, racket speed at contact equal to 0.01 m/s) at half the cost.
+SIM_TIMESTEP = 1 / 900
 
 # M3 placeholder minimum ceilings, N m per kg of body mass. Contact-free inverse dynamics
 # underestimates stance joints (it never sees body weight on the feet), so legs and trunk

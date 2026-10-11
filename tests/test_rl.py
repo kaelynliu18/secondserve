@@ -37,8 +37,9 @@ def test_env_shapes_and_deterministic_reset() -> None:
 def test_env_terminates_when_pushed_away() -> None:
     env = _env()
     env.reset(start_frame=0)
+    env.helper_scale = 0.0
+    env.d.qvel[0] = 5.0  # shove the pelvis sideways at 5 m/s
     a = np.zeros(env.n_act)
-    a[-6:-3] = [1.0, 0, 0]  # full sideways helper force
     done, n = False, 0
     while not done and n < 200:
         _, _, done, info = env.step(a)
@@ -82,6 +83,22 @@ def test_every_joint_dof_has_a_motor() -> None:
     env = _env()
     assert env.m.nu == len(env.joint_dofs)
     assert sorted(env.act_dof.tolist()) == env.joint_dofs.tolist()
+
+
+def test_full_helper_holds_the_pelvis_on_its_reference() -> None:
+    # The helper guarantees the pelvis, not the limbs: limbs under zero action are plain PD
+    # with no feed-forward, which is what the policy adds.
+    env = _env()
+    env.reset(start_frame=0)
+    env.helper_scale = 1.0
+    # The toy's uniform 4.4 kg limbs swing hard and push the pelvis; the soft helper
+    # (10 rad/s) holds it within centimetres (the real Bath serve: 7 mm).
+    for _ in range(10):
+        _, _, _, info = env.step(np.zeros(env.n_act))
+        q_r, _ = env._ref_state(env.time)
+        assert not info.get("unstable")
+        assert np.linalg.norm(env.d.qpos[:3] - q_r[:3]) < 0.15
+    assert info["helper_bw"] > 0.5  # it is carrying the body weight
 
 
 def test_unstable_step_ends_the_episode() -> None:
