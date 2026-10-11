@@ -108,10 +108,12 @@ def to_mjcf(
     contacts: dict[str, list[tuple[str, np.ndarray, float]]] | None = None,
     actuators: dict[str, float] | None = None,
     timestep: float = 0.002,
+    floor_slope: float = 0.0,
 ) -> str:
     """MJCF text for the body.
 
-    floor: add a ground plane.
+    floor: add a ground plane. floor_slope: the plane is z = -floor_slope * y (a pitching
+        mound falls toward +y, the throw direction); 0 is level.
     sites: segment -> [(marker name, (3,) position in the segment frame, metres)]; each
         becomes a site named `m_<marker>`, used as a virtual marker by inverse kinematics.
     contacts: segment -> [(name, (3,) position in the segment frame, radius)]; contact
@@ -159,11 +161,13 @@ def to_mjcf(
         lines.append(f"{ind}</body>")
         return lines
 
-    world = (
-        ['    <geom name="floor" type="plane" size="30 30 0.1" friction="1.0 0.02 0.002"/>']
-        if floor
-        else []
+    tilt = -np.arctan(floor_slope)  # rotation about x taking +z to the plane normal
+    floor_quat = f"{np.cos(tilt / 2):.8g} {np.sin(tilt / 2):.8g} 0 0"
+    floor_geom = (
+        f'    <geom name="floor" type="plane" size="30 30 0.1" quat="{floor_quat}" '
+        'friction="1.0 0.02 0.002"/>'
     )
+    world = [floor_geom] if floor else []
     motors = []
     for dof, tau in (actuators or {}).items():
         joint, axis = dof.rsplit("_", 1)

@@ -85,3 +85,14 @@ def test_foot_contacts_touch_the_floor_at_their_lowest() -> None:
         mujoco.mj_kinematics(sim, d)
         low = np.minimum(low, d.geom_xpos[gid, 2] - sim.geom_size[gid, 0])
     assert np.allclose(low, 0.0, atol=1e-6)
+
+
+def test_sloped_floor_is_z_equals_minus_slope_y() -> None:
+    sim = build_sim_model(_toy_segments(), {}, {}, timestep=0.002, floor_slope=0.08)
+    d = mujoco.MjData(sim)
+    mujoco.mj_forward(sim, d)
+    normal = d.geom_xmat[sim.geom("floor").id].reshape(3, 3)[:, 2]
+    assert np.allclose(normal, np.array([0, 0.08, 1]) / np.hypot(0.08, 1), atol=1e-9)
+    # Distance from the plane to a point on z = -0.08 y is zero.
+    p = np.array([0.3, 2.0, -0.16])
+    assert abs(normal @ (p - d.geom_xpos[sim.geom("floor").id])) < 1e-9

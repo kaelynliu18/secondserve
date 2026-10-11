@@ -94,7 +94,7 @@ def torque_ceilings_from_reference(
 def foot_contacts(
     kin_model: mujoco.MjModel, qpos: np.ndarray, segments: list[BodySegment],
     radius: float = 0.02, heel_back: float = 0.06, half_width: float = 0.04,
-    touch_percentile: float = 2.0,
+    touch_percentile: float = 2.0, ground_slope: float = 0.0,
 ) -> dict[str, list[tuple[str, np.ndarray, float]]]:  # fmt: skip
     """Four sole spheres per foot (heel and toe, inner and outer) in the foot frame.
 
@@ -102,7 +102,7 @@ def foot_contacts(
     (T, nq) frames where the foot is within about 45 degrees of flat, its lowest heights
     (the `touch_percentile` percentile) just touch the floor (z = 0). Calibrating on one
     frame fails when that frame is not flat-footed: the Bath player starts with the front
-    toes raised 7 cm (decision 013).
+    toes raised 7 cm (decision 013). ground_slope: the floor is z = -ground_slope * y.
     """
     data = mujoco.MjData(kin_model)
     names = [s.name for s in segments if s.name.endswith("foot")]
@@ -123,6 +123,9 @@ def foot_contacts(
             for side, y in (("in", -half_width), ("out", half_width)):
                 base = np.einsum("tij,j->ti", R[seg.name], np.array([x, y, 0.0]))[:, 2]
                 base = base + o[seg.name][:, 2]
+                # Height above a sloped floor z = -slope * y.
+                ys = np.einsum("tij,j->ti", R[seg.name], np.array([x, y, 0.0]))[:, 1]
+                base = base + ground_slope * (ys + o[seg.name][:, 1])
                 down = R[seg.name][:, 2, 2]  # world z per unit of local z
                 # Only frames where the foot is within ~45 degrees of flat can be ground
                 # contact (the back foot turns nearly upside down in the follow-through).
@@ -140,12 +143,18 @@ def foot_contacts(
 
 def build_sim_model(
     segments: list[BodySegment], ceilings: dict[str, float], contacts: dict, timestep: float,
-    name: str = "sim",
+    name: str = "sim", floor_slope: float = 0.0,
 ) -> mujoco.MjModel:  # fmt: skip
     return mujoco.MjModel.from_xml_string(
         to_mjcf(
-            segments, name, floor=True, contacts=contacts, actuators=ceilings, timestep=timestep
-        )
+            segments,
+            name,
+            floor=True,
+            contacts=contacts,
+            actuators=ceilings,
+            timestep=timestep,
+            floor_slope=floor_slope,
+        )  # fmt: skip
     )
 
 

@@ -3,6 +3,7 @@
 Usage:
     uv run python scripts/train_tracker.py --clip bath:39 --config tiny
     uv run python scripts/train_tracker.py --clip bath:39 --config full --workers 32
+    uv run python scripts/train_tracker.py --clip driveline:1031_2 --config tiny
 
 Writes runs/<clip>_<config>/ (not in git): log.jsonl, policy.pt, eval.json. Evaluation is a
 deterministic rollout from the first frame with the pelvis helper at zero: survival
@@ -20,7 +21,7 @@ import numpy as np
 import torch
 
 from secondserve.paths import REPO_ROOT
-from secondserve.sim.clips import Clip, bath_clip
+from secondserve.sim.clips import Clip, bath_clip, driveline_clip
 from secondserve.sim.env import TrackingEnv
 from secondserve.sim.ppo import ActorCritic, PPOConfig, RunningNorm, train
 from secondserve.sim.tracking import joint_angle_error, point_speed
@@ -55,6 +56,8 @@ def load_clip(spec: str) -> Clip:
     kind, ident = spec.split(":")
     if kind == "bath":
         return bath_clip(int(ident))
+    if kind == "driveline":
+        return driveline_clip(ident)
     raise ValueError(f"unknown clip kind {kind!r}")
 
 

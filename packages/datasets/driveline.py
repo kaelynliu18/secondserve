@@ -17,7 +17,9 @@ Raw facts, checked by opening the files on 2026-10-10:
   Some files prefix every label with `Skeleton_001_`; prefixes are stripped.
 - One trial has a few NaN samples (max 0.3% of values); they are kept as NaN.
 - Throwing hand: 328 right, 83 left (`p_throws` in the POI table).
-- C3D files carry no events. Release time is not in the downloaded files.
+- C3D files carry no events. Event times (peak knee height, 10% and 100% foot contact,
+  max external rotation, ball release, max internal rotation) are in the full-signal
+  joint-angle table, seconds from the C3D's first frame (`load_events`).
 """
 
 from __future__ import annotations
@@ -142,3 +144,17 @@ def load_pitch(row, root: Path = DEFAULT_ROOT) -> DrivelinePitch:
         height_m=float(row.session_height_m),
         throws=str(row.p_throws),
     )
+
+
+EVENTS = ("pkh_time", "fp_10_time", "fp_100_time", "MER_time", "BR_time", "MIR_time")
+
+
+def load_events(root: Path = DEFAULT_ROOT):
+    """Event times in seconds from the first C3D frame, one row per session_pitch."""
+    import pandas as pd
+
+    path = root / "full_sig" / "joint_angles.csv"
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found; see docs/datasets.md")
+    ev = pd.read_csv(path, usecols=["session_pitch", *EVENTS])
+    return ev.drop_duplicates("session_pitch").set_index("session_pitch")

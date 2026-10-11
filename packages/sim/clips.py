@@ -7,8 +7,8 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
-from secondserve.athlete.build import bath_defaults, fit_bath_body
-from secondserve.datasets import bath
+from secondserve.athlete.build import bath_defaults, fit_bath_body, fit_driveline_body
+from secondserve.datasets import bath, driveline
 from secondserve.sim.tracking import (
     Reference,
     build_sim_model,
@@ -76,3 +76,43 @@ def bath_clip(trial_id: int) -> Clip:
     }  # fmt: skip
     return Clip(f"bath_{trial_id}", sim, body.model, ref, end_points, ("racket", racket.end),
                 s.contact_frame, mass)  # fmt: skip
+
+
+def mound_slope(markers: np.ndarray, throws: str, foot_plant_frame: int) -> float:
+    """Ground slope s (floor z = -s y) from the heels: rear heel on the rubber in the first
+    30 frames, lead heel at foot plant. Marker height above the surface cancels.
+    markers: (T, 45, 3) world frame, metres (Driveline order)."""
+    rear, lead = ("R", "L") if throws == "R" else ("L", "R")
+    rh = markers[:30, driveline.MARKERS.index(f"{rear}HEE")]
+    lh = markers[foot_plant_frame, driveline.MARKERS.index(f"{lead}HEE")]
+    z_r, y_r = np.nanmedian(rh[:, 2]), np.nanmedian(rh[:, 1])
+    return float((z_r - lh[2]) / (lh[1] - y_r))
+
+
+def driveline_clip(session_pitch: str) -> Clip:
+    """A Driveline pitch as a tracking clip. The ball is the throwing hand's end point
+    (decision 003); `contact_frame` is ball release (Driveline's BR event)."""
+    index = driveline.load_index()
+    row = index[index.session_pitch == session_pitch].iloc[0]
+    p = driveline.load_pitch(row)
+    ev = driveline.load_events().loc[session_pitch]
+    body = fit_driveline_body(p.markers, driveline.MARKERS, p.rate_hz, p.mass_kg,
+                              TRACK_CUTOFF_HZ, "ik", session_pitch)  # fmt: skip
+    ref = Reference.from_qpos(body.model, body.qpos, p.rate_hz)
+    ceilings = _apply_floors(torque_ceilings_from_reference(body.model, ref), p.mass_kg)
+    fp = int(round(ev.fp_100_time * p.rate_hz))
+    slope = mound_slope(p.markers, p.throws, fp)
+    contacts = foot_contacts(body.model, body.qpos, body.segments, ground_slope=slope)
+    sim = build_sim_model(body.segments, ceilings, contacts, SIM_TIMESTEP,
+                          f"driveline_{session_pitch}", floor_slope=slope)  # fmt: skip
+    seg = {x.name: x for x in body.segments}
+    hand = "r_hand" if p.throws == "R" else "l_hand"
+    end_points = {
+        "ball": (hand, seg[hand].end),
+        "r_hand": ("r_hand", seg["r_hand"].end), "l_hand": ("l_hand", seg["l_hand"].end),
+        "r_foot": ("r_foot", seg["r_foot"].end), "l_foot": ("l_foot", seg["l_foot"].end),
+        "head": ("head", seg["head"].end),
+    }  # fmt: skip
+    release = int(round(ev.BR_time * p.rate_hz))
+    return Clip(f"driveline_{session_pitch}", sim, body.model, ref, end_points,
+                (hand, seg[hand].end), release, p.mass_kg)  # fmt: skip
