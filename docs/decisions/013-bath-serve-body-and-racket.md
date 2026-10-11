@@ -49,3 +49,24 @@ and had no damping on directions the markers cannot see (a wrist twist drifted t
 in a synthetic test). It is now Levenberg-Marquardt (steps that raise the cost are
 rejected), with a damping floor, run from the direct estimate and from the previous frame's
 solution (the latter kept only if clearly better). It is about 2x slower.
+
+## Feet and ground contact (simulation)
+
+- Foot roll is unobserved (one marker per foot); the foot's lateral axis is kept horizontal.
+- Sole contact spheres (heel and toe, inner and outer) are placed so each just touches the
+  floor at its lowest heights over the clip (2nd percentile, frames where the foot is
+  within ~45 degrees of flat). Calibrating on frame 0 failed: this player starts with the
+  front toes raised 7 cm, which put the soles up to 9 cm into the floor later and made
+  inverse dynamics infer contact forces of 15 body weights.
+- Remaining limit: with one marker per foot the reference feet float 2 to 5 cm above the
+  floor for much of the stance, so the reference gets little ground support. Computed
+  torque with full help then needs a helper force of 1.6 BW RMS; without help it falls
+  in 0.14 s. A learned policy has to absorb this.
+- Capture requirement for the athlete's own data (M4): heel, big-toe and small-toe
+  keypoints per foot, so foot pose and ground contact are observed, not inferred.
+
+## Computed-torque baseline (Bath serve 39)
+
+With unlimited torque and full help, the simulated body tracks the reference to 0.05 deg
+mean joint error and 0.3 mm at the pelvis, with or without the floor. Racket-head speed
+at contact 30.2 m/s against 31.0 m/s in the reference (2.6% low, still to explain).
