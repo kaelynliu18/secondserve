@@ -170,9 +170,13 @@ def bath_kinematics(markers: np.ndarray, rate_hz: float = bath.RATE_HZ) -> BathB
     rot["l_hand"] = rot["l_forearm"]
     left = rot["pelvis"][..., 1] + rot["thorax"][..., 1]
     rot["lumbar"] = frame_from_z_y(thoracic - lumbar, left)
+    # One marker per foot leaves foot roll unobserved. A serve barely rolls the feet, so the
+    # foot's lateral axis is kept horizontal (decision 013); taking it from the shank tipped
+    # the sole up to 9 cm into the floor when the heel rose.
     for side in ("r", "l"):
-        rot[f"{side}_foot"] = frame_from_x_y(end[f"{side}_foot"] - origin[f"{side}_foot"],
-                                             rot[f"{side}_shank"][..., 1])  # fmt: skip
+        y_h = rot[f"{side}_shank"][..., 1].copy()
+        y_h[:, 2] = 0.0
+        rot[f"{side}_foot"] = frame_from_x_y(end[f"{side}_foot"] - origin[f"{side}_foot"], y_h)
     poses = SegmentPoses(rot, origin, end, rate_hz)
 
     # Racket from a rigid fit of its three markers (throat 0, head sides 1 and 2) to their

@@ -96,17 +96,29 @@ def _f(v) -> str:
     return " ".join(f"{x:.6g}" for x in np.atleast_1d(v))
 
 
+def _scale(gear: str, tau: float) -> str:
+    return " ".join(f"{float(g) * tau:.6g}" for g in gear.split())
+
+
 def to_mjcf(
     segments: list[BodySegment],
     model_name: str,
     floor: bool = False,
     sites: dict[str, list[tuple[str, np.ndarray]]] | None = None,
+    contacts: dict[str, list[tuple[str, np.ndarray, float]]] | None = None,
+    actuators: dict[str, float] | None = None,
+    timestep: float = 0.002,
 ) -> str:
     """MJCF text for the body.
 
-    floor: add a ground plane and foot contact spheres.
+    floor: add a ground plane.
     sites: segment -> [(marker name, (3,) position in the segment frame, metres)]; each
         becomes a site named `m_<marker>`, used as a virtual marker by inverse kinematics.
+    contacts: segment -> [(name, (3,) position in the segment frame, radius)]; contact
+        spheres (the only geoms that collide).
+    actuators: dof name -> torque ceiling (N m). Hinges are named `<joint>_<axis>`, ball
+        joint axes `<joint>_<x|y|z>` too. Each becomes a motor with ctrl in [-1, 1] and
+        gear equal to its ceiling, so torque = activation x ceiling.
     """
     children: dict[str | None, list[BodySegment]] = {}
     for s in segments:
@@ -135,15 +147,11 @@ def to_mjcf(
             f'{ind}  <geom name="{s.name}_geom" type="capsule" fromto="0 0 0 {_f(s.end)}" '
             f'size="{radius}" contype="0" conaffinity="0" group="1"/>'
         )
-        if floor and s.name.endswith("foot"):
-            for k, frac in enumerate((0.0, 1.0)):
-                p = frac * s.end + np.array([0, 0, -0.05])
-                for side in (-0.03, 0.03):
-                    q = p + np.array([0, side, 0])
-                    lines.append(
-                        f'{ind}  <geom name="{s.name}_c{k}{"lr"[side > 0]}" type="sphere" '
-                        f'pos="{_f(q)}" size="0.02" group="2"/>'
-                    )
+        for cname, pos, rad in (contacts or {}).get(s.name, []):
+            lines.append(
+                f'{ind}  <geom name="{cname}" type="sphere" pos="{_f(pos)}" size="{rad:.4g}" '
+                f'group="2" friction="1.0 0.02 0.002"/>'
+            )
         for marker, pos in (sites or {}).get(s.name, []):
             lines.append(f'{ind}  <site name="m_{marker}" pos="{_f(pos)}" size="0.008" group="3"/>')
         for c in children.get(s.name, []):
@@ -151,16 +159,35 @@ def to_mjcf(
         lines.append(f"{ind}</body>")
         return lines
 
-    world = ['    <geom name="floor" type="plane" size="20 20 0.1"/>'] if floor else []
+    world = (
+        ['    <geom name="floor" type="plane" size="30 30 0.1" friction="1.0 0.02 0.002"/>']
+        if floor
+        else []
+    )
+    motors = []
+    for dof, tau in (actuators or {}).items():
+        joint, axis = dof.rsplit("_", 1)
+        if joint in BALL_JOINTS:
+            gear = {"x": "1 0 0", "y": "0 1 0", "z": "0 0 1"}[axis]
+            gear_s = _scale(gear, tau)
+            motors.append(
+                f'    <motor name="{dof}" joint="{joint}" gear="{gear_s}" ctrlrange="-1 1"/>'
+            )
+        else:
+            motors.append(
+                f'    <motor name="{dof}" joint="{dof}" gear="{tau:.6g}" ctrlrange="-1 1"/>'
+            )
+    actuator_block = ["  <actuator>", *motors, "  </actuator>"] if motors else []
     root = children[None][0]
     xml = [
         f'<mujoco model="{model_name}">',
         '  <compiler angle="radian" inertiafromgeom="false"/>',
-        '  <option timestep="0.002" gravity="0 0 -9.81"/>',
+        f'  <option timestep="{timestep:.6g}" gravity="0 0 -9.81"/>',
         "  <worldbody>",
         *world,
         *body(root, 2),
         "  </worldbody>",
+        *actuator_block,
         "</mujoco>",
     ]
     return "\n".join(xml) + "\n"
