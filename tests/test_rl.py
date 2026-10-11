@@ -226,3 +226,14 @@ def test_contact_options_apply_to_a_copy_of_the_model() -> None:
     caller.opt.cone, caller.opt.impratio = mujoco.mjtCone.mjCONE_PYRAMIDAL, 1.0
     TrackingEnv(caller, env.ref, env.end_points, EnvConfig(elliptic_cone=True, impratio=10.0))
     assert caller.opt.cone == mujoco.mjtCone.mjCONE_PYRAMIDAL and caller.opt.impratio == 1.0
+
+
+def test_stance_leg_scale_softens_only_the_planted_leg() -> None:
+    env = _env(config=EnvConfig(stance_kappa=4.0, stance_leg_scale=0.25))
+    names = dof_names(env.m)
+    s = env._stiff_scale({env.m.body("r_foot").id})
+    stiff = [names[i] for i in env._stiff]
+    for n, x in zip(stiff, np.broadcast_to(s, len(stiff)), strict=True):
+        planted = n.startswith("r_") and ("hip" in n or "knee" in n)
+        assert x == (0.25 if planted else 1.0), n
+    assert np.allclose(env.m.dof_damping[env._stiff], env._damp0 + s * env._c)

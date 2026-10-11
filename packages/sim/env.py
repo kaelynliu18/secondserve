@@ -52,6 +52,11 @@ class EnvConfig:
     # damping 2 sqrt(K I) integrated implicitly as joint damping (see `_stance_gains`).
     stance_kappa: float = 0.0
     stance_keys: tuple[str, ...] = ("hip", "knee", "ankle", "lumbar", "thoracic")
+    # Stance-aware stiffness: on a leg whose foot is on the ground, these dofs get
+    # stance_leg_scale x the stiffness. Springs toward the recorded angles on a planted leg
+    # pushed the foot 5-13 cm off its spot within 0.13 s (policy-off probe, 2026-10-11).
+    stance_leg_scale: float = 1.0
+    stance_leg_keys: tuple[str, ...] = ("hip", "knee")
     # Contact friction: MuJoCo's default pyramidal cone with impratio 1 lets contacts slip
     # under load; the elliptic cone with a higher impratio grips harder (MuJoCo docs).
     elliptic_cone: bool = False
@@ -97,6 +102,15 @@ class TrackingEnv:
         self._soles = {g for g in range(model.ngeom) if model.geom_group[g] == 2}
         self._floor = next((g for g in range(model.ngeom) if model.geom(g).name == "floor"), None)
         self._stiff, self._k, self._c = self._stance_gains(names)
+        self._damp0 = self.m.dof_damping[self._stiff] - self._c  # damping without the spring's
+        self._leg = np.array([
+            n[0] if n[:2] in ("r_", "l_") and any(k in n for k in self.cfg.stance_leg_keys)
+            else "" for n in (names[i] for i in self._stiff)
+        ])  # fmt: skip
+        self._foot_body = {
+            side: self.m.body(f"{side}_foot").id for side in "rl"
+            if mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, f"{side}_foot") >= 0
+        }  # fmt: skip
         self.obs_dim = len(self._observe())
 
     def _stance_gains(self, names: list[str]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -124,6 +138,16 @@ class TrackingEnv:
         c = 2 * np.sqrt(k * np.diag(full)[idx])
         self.m.dof_damping[idx] += c
         return idx, k, c
+
+    def _stiff_scale(self, bodies_touching: set[int]) -> np.ndarray | float:
+        """Per stiff dof scale: `stance_leg_scale` on the hip and knee dofs of a leg whose foot
+        touches the ground, 1 elsewhere. Updates the implicit damping to match."""
+        if self.cfg.stance_leg_scale == 1.0:
+            return 1.0
+        planted = {side for side, b in self._foot_body.items() if b in bodies_touching}
+        s = np.where(np.isin(self._leg, list(planted)), self.cfg.stance_leg_scale, 1.0)
+        self.m.dof_damping[self._stiff] = self._damp0 + s * self._c
+        return s
 
     # -- reference helpers ------------------------------------------------------------
     def _ref_state(self, t: float) -> tuple[np.ndarray, np.ndarray]:
@@ -228,7 +252,8 @@ class TrackingEnv:
             self.m.opt.disableflags = flags
             self.d.qacc[:] = saved
         if len(self._stiff):  # spring toward the target; -C v is the implicit joint damping
-            tau[self._stiff] += self._k * e[self._stiff] + self._c * v_r[self._stiff]
+            s = self._stiff_scale({b for _, b in touching})
+            tau[self._stiff] += s * (self._k * e[self._stiff] + self._c * v_r[self._stiff])
         if self.cfg.ground_support:
             tau = self._ground_support(tau, touching)
         return tau

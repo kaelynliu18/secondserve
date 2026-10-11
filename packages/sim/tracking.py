@@ -94,7 +94,8 @@ def torque_ceilings_from_reference(
 def foot_contacts(
     kin_model: mujoco.MjModel, qpos: np.ndarray, segments: list[BodySegment],
     radius: float = 0.02, heel_back: float = 0.06, half_width: float = 0.04,
-    touch_percentile: float = 2.0, ground_slope: float = 0.0,
+    touch_percentile: float = 2.0, ground_slope: float = 0.0, rate_hz: float | None = None,
+    still_speed: float = 0.15,
 ) -> dict[str, list[tuple[str, np.ndarray, float]]]:  # fmt: skip
     """Four sole spheres per foot (heel and toe, inner and outer) in the foot frame.
 
@@ -103,6 +104,13 @@ def foot_contacts(
     (the `touch_percentile` percentile) just touch the floor (z = 0). Calibrating on one
     frame fails when that frame is not flat-footed: the Bath player starts with the front
     toes raised 7 cm (decision 013). ground_slope: the floor is z = -ground_slope * y.
+
+    With `rate_hz`, each foot is calibrated on its standing frames instead: flat, origin
+    moving under `still_speed` m/s and within 5 cm of its lowest flat height. Every sphere's
+    median height over those frames is set to touch, so a standing foot rests on all four.
+    Calibrating each sphere on its own extreme frame left the Driveline pivot foot standing
+    on two spheres with a third 3-5 cm up, and the simulated foot rocked and slid
+    (2026-10-11). Falls back to the flat frames if a foot has fewer than 10 standing frames.
     """
     data = mujoco.MjData(kin_model)
     names = [s.name for s in segments if s.name.endswith("foot")]
@@ -130,11 +138,19 @@ def foot_contacts(
                 # Only frames where the foot is within ~45 degrees of flat can be ground
                 # contact (the back foot turns nearly upside down in the follow-through).
                 flat = down > 0.7
+                pct = touch_percentile
+                if rate_hz is not None:
+                    oz = o[seg.name][:, 2]
+                    speed = np.r_[0.0, np.linalg.norm(np.diff(o[seg.name], axis=0), axis=1)]
+                    still = flat & (speed * rate_hz < still_speed)
+                    still &= oz < oz[flat].min() + 0.05
+                    if still.sum() >= 10:
+                        flat, pct = still, 50.0
                 base, down = base[flat], down[flat]
                 lo, hi = -0.3, 0.3  # local z offset, metres; height falls as c decreases
                 for _ in range(60):
                     c = (lo + hi) / 2
-                    h = np.percentile(base + c * down, touch_percentile)
+                    h = np.percentile(base + c * down, pct)
                     lo, hi = (lo, c) if h > radius else (c, hi)
                 pts.append((f"{seg.name}_{k}_{side}", np.array([x, y, (lo + hi) / 2]), radius))
         out[seg.name] = pts

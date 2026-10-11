@@ -118,7 +118,9 @@ def _apply_floors(ceilings: dict[str, float], mass_kg: float) -> dict[str, float
     return out
 
 
-def bath_clip(trial_id: int, sole: str = "spheres", condim: int = 3) -> Clip:
+def bath_clip(
+    trial_id: int, sole: str = "spheres", condim: int = 3, sole_calib: str = "extremes"
+) -> Clip:
     """A Bath serve as a tracking clip (right-handed player; racket on the right hand)."""
     s = bath.load_trial(trial_id)
     _, mass = bath_defaults(s.markers)
@@ -127,7 +129,12 @@ def bath_clip(trial_id: int, sole: str = "spheres", condim: int = 3) -> Clip:
     body.qpos[:, ankle] = lowpass(body.qpos[:, ankle], s.rate_hz, BATH_ANKLE_CUTOFF_HZ)
     ref = Reference.from_qpos(body.model, body.qpos, s.rate_hz)
     ceilings = _apply_floors(torque_ceilings_from_reference(body.model, ref), mass)
-    contacts = foot_contacts(body.model, body.qpos, body.segments)
+    contacts = foot_contacts(
+        body.model,
+        body.qpos,
+        body.segments,
+        rate_hz=s.rate_hz if sole_calib == "standing" else None,
+    )
     sim = build_sim_model(
         body.segments, ceilings, contacts, SIM_TIMESTEP, f"bath_{trial_id}", sole=sole
     )
@@ -157,7 +164,9 @@ def mound_slope(markers: np.ndarray, throws: str, foot_plant_frame: int) -> floa
     return float((z_r - lh[2]) / (lh[1] - y_r))
 
 
-def driveline_clip(session_pitch: str, sole: str = "spheres", condim: int = 3) -> Clip:
+def driveline_clip(
+    session_pitch: str, sole: str = "spheres", condim: int = 3, sole_calib: str = "extremes"
+) -> Clip:
     """A Driveline pitch as a tracking clip. The ball is the throwing hand's end point
     (decision 003); `contact_frame` is ball release (Driveline's BR event)."""
     index = driveline.load_index()
@@ -170,7 +179,13 @@ def driveline_clip(session_pitch: str, sole: str = "spheres", condim: int = 3) -
     ceilings = _apply_floors(torque_ceilings_from_reference(body.model, ref), p.mass_kg)
     fp = int(round(ev.fp_100_time * p.rate_hz))
     slope = mound_slope(p.markers, p.throws, fp)
-    contacts = foot_contacts(body.model, body.qpos, body.segments, ground_slope=slope)
+    contacts = foot_contacts(
+        body.model,
+        body.qpos,
+        body.segments,
+        ground_slope=slope,
+        rate_hz=p.rate_hz if sole_calib == "standing" else None,
+    )
     sim = build_sim_model(body.segments, ceilings, contacts, SIM_TIMESTEP,
                           f"driveline_{session_pitch}", floor_slope=slope, sole=sole)  # fmt: skip
     _stabilise_hands(sim)

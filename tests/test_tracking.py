@@ -96,3 +96,32 @@ def test_sloped_floor_is_z_equals_minus_slope_y() -> None:
     # Distance from the plane to a point on z = -0.08 y is zero.
     p = np.array([0.3, 2.0, -0.16])
     assert abs(normal @ (p - d.geom_xpos[sim.geom("floor").id])) < 1e-9
+
+
+def test_standing_calibration_puts_a_still_foot_flat_on_the_floor() -> None:
+    """A foot that stands still and flat, then slides along rolled 17 degrees onto one edge:
+    calibrating each sphere on its own lowest frame leaves the standing foot on one edge;
+    the standing calibration puts all four spheres on the floor while it stands."""
+    m = _kin_model()
+    rate = 100.0
+    q = np.zeros((120, m.nq))
+    q[:, 3] = 1.0  # upright
+    q[:, 2] = 1.0
+    ankle = m.joint("r_ankle_x").qposadr[0]
+    q[60:, ankle] = 0.3
+    q[60:, 2] = 0.97
+    q[60:, 0] = np.arange(60) / rate  # 1 m/s: never standing still
+    segs = _toy_segments()
+
+    def standing_heights(cont: dict) -> np.ndarray:
+        sim = build_sim_model(segs, {}, cont, timestep=0.002)
+        d = mujoco.MjData(sim)
+        d.qpos[:] = q[0]
+        mujoco.mj_kinematics(sim, d)
+        gid = [sim.geom(n).id for n, _, _ in cont["r_foot"]]
+        return d.geom_xpos[gid, 2] - sim.geom_size[gid, 0]
+
+    extremes = standing_heights(foot_contacts(m, q, segs, touch_percentile=0.0))
+    standing = standing_heights(foot_contacts(m, q, segs, rate_hz=rate))
+    assert extremes.max() > 0.005
+    assert np.allclose(standing, 0.0, atol=1e-6)
