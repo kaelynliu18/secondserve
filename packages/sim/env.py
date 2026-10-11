@@ -4,8 +4,10 @@ DeepMimic-style (Peng et al. 2018) on our body:
 - Action: PD-target offsets (tangent space) added to the next reference pose for every
   joint dof. Joint torque is
   PD to the target, clipped at each dof's ceiling, so torque = activation x ceiling.
-  A pelvis "helper" (residual force control, Yuan and Kitani 2020) is automatic: the
-  root part of the computed torque, capped, scaled by `helper_scale`, which the training
+  With `ground_support`, the feet carry as much of the root load as unilateral,
+  friction-limited contact allows, and the matching torques go to the joints. A pelvis
+  "helper" (residual force control, Yuan and Kitani 2020) is automatic: the root part the
+  feet cannot supply, capped, scaled by `helper_scale`, which the training
   curriculum lowers to zero; the twin is evaluated with it at zero (design section 7.1).
 - Observation: pelvis height, gravity direction and velocities in the pelvis frame,
   joint positions and velocities, clip phase, and the tangent-space error to the next
@@ -24,6 +26,7 @@ from dataclasses import dataclass, field
 
 import mujoco
 import numpy as np
+from scipy.optimize import nnls
 
 from secondserve.sim.tracking import Reference, dof_names
 
@@ -38,6 +41,9 @@ class EnvConfig:
     helper_force_cap_bw: float = 3.0  # cap on the helper force, body weights
     helper_torque_cap_bw_m: float = 1.0  # cap on the helper torque, body weight x metres
     term_dist: float = 0.5
+    ground_support: bool = False  # feet carry the root load in the control law; experimental
+    support_mu: float = 0.8  # friction coefficient assumed when sharing load between soles
+    support_cap_bw: float = 3.0  # most total ground force the control law may ask the feet for
     weights: dict[str, float] = field(
         default_factory=lambda: {"pose": 0.5, "vel": 0.05, "end": 0.25, "com": 0.2}
     )
@@ -69,6 +75,10 @@ class TrackingEnv:
         self.n_act = len(self.joint_dofs)
         self.time = 0.0
         self._ref_d = mujoco.MjData(model)
+        sphere = mujoco.mjtGeom.mjGEOM_SPHERE
+        self._soles = [g for g in range(model.ngeom)
+                       if model.geom_type[g] == sphere and model.geom_group[g] == 2]  # fmt: skip
+        self._floor = next((g for g in range(model.ngeom) if model.geom(g).name == "floor"), None)
         self.obs_dim = len(self._observe())
 
     # -- reference helpers ------------------------------------------------------------
@@ -145,6 +155,9 @@ class TrackingEnv:
         large contact forces whenever the desired motion pressed a foot into the floor and
         blew up both the serve and a toy test (decision 014)."""
         q_r, v_r, a_r = self.ref.at(self.m, t)
+        # Soles the simulator has in contact now (from the last forward pass; mj_inverse
+        # below runs without contact and clears the list).
+        touching = {int(g) for c in self.d.contact[: self.d.ncon] for g in (c.geom1, c.geom2)}
         e = np.zeros(self.m.nv)
         mujoco.mj_differentiatePos(self.m, e, 1.0, self.d.qpos, q_r)
         if offset is not None:
@@ -160,7 +173,54 @@ class TrackingEnv:
         finally:
             self.m.opt.disableflags = flags
             self.d.qacc[:] = saved
+        if self.cfg.ground_support:
+            tau = self._ground_support(tau, touching)
         return tau
+
+    def _ground_support(self, tau: np.ndarray, touching: set[int]) -> np.ndarray:
+        """Let the feet carry the root load: choose contact forces f at the sole spheres in
+        `touching` (geom ids the simulator has in contact), unilateral and inside a
+        linearised friction cone of `support_mu`, that best supply the root part of `tau`
+        (non-negative least squares, lightly regularised, total capped), and move their
+        effect onto the joints: tau - J^T f. The root part left over is what the
+        ground cannot supply; it is the helper's share. Without this the contact-free
+        inverse sized stance-leg torques by the free-floating mass matrix, so one unit of
+        action bought about 1-2 N m at the ankles against tens needed to stand (decision
+        014). Uses the kinematics `mj_inverse` just computed. tau: (nv,), returned (nv,)."""
+        if self._floor is None or not self._soles:
+            return tau
+        n = self.d.geom_xmat[self._floor].reshape(3, 3)[:, 2]
+        pts, bodies = [], []
+        for g in self._soles:
+            if g in touching:  # a sole only near the floor may be lifting off: no load
+                c, r = self.d.geom_xpos[g], self.m.geom_size[g, 0]
+                pts.append(c - r * n)
+                bodies.append(self.m.geom_bodyid[g])
+        if not pts:
+            return tau
+        t1 = np.cross(n, [1.0, 0.0, 0.0] if abs(n[0]) < 0.9 else [0.0, 1.0, 0.0])
+        t1 /= np.linalg.norm(t1)
+        t2 = np.cross(n, t1)
+        mu = self.cfg.support_mu
+        edges = np.array([n + mu * t1, n - mu * t1, n + mu * t2, n - mu * t2]).T  # (3, 4)
+        jac = np.zeros((3 * len(pts), self.m.nv))
+        jp = np.zeros((3, self.m.nv))
+        for k, (p, b) in enumerate(zip(pts, bodies, strict=True)):
+            mujoco.mj_jac(self.m, self.d, jp, None, p, b)
+            jac[3 * k : 3 * k + 3] = jp
+        basis = np.kron(np.eye(len(pts)), edges)  # (3K, 4K): f = basis @ lam, lam >= 0
+        a = jac[:, self.root].T @ basis  # (6, 4K)
+        reg = 1e-3 * np.sqrt(np.mean(a**2))  # spreads load, keeps the solution unique
+        lam, _ = nnls(np.vstack([a, reg * np.eye(a.shape[1])]),
+                      np.r_[tau[self.root], np.zeros(a.shape[1])])  # fmt: skip
+        f = basis @ lam
+        # Cap the total: once the body drifts, the root feedback can demand forces no foot
+        # could make (226,000 N in one rollout), which turned into violent leg torques.
+        total = np.linalg.norm(f.reshape(-1, 3).sum(0))
+        cap = self.cfg.support_cap_bw * self.mass * G
+        if total > cap:
+            f *= cap / total
+        return tau - jac.T @ f
 
     def _cap_helper(self, h: np.ndarray) -> np.ndarray:
         """Cap the helper's force and torque; an uncapped helper chasing reference artefacts

@@ -86,9 +86,11 @@ def test_every_joint_dof_has_a_motor() -> None:
 
 
 def test_uncapped_full_helper_holds_the_pelvis_exactly() -> None:
-    # Computed torque with its root part applied and torque ceilings that do not bind:
-    # the pelvis follows the reference.
-    env = _env(config=EnvConfig(helper_force_cap_bw=1e3, helper_torque_cap_bw_m=1e3), ceiling=1e4)
+    # Computed torque with its whole root part applied by the helper (ground support off,
+    # so the helper is not sharing the load with the feet) and torque ceilings that do not
+    # bind: the pelvis follows the reference.
+    cfg = EnvConfig(helper_force_cap_bw=1e3, helper_torque_cap_bw_m=1e3, ground_support=False)
+    env = _env(config=cfg, ceiling=1e4)
     env.reset(start_frame=0)
     env.helper_scale = 1.0
     for _ in range(20):
@@ -143,3 +145,46 @@ def test_ppo_keeps_outputs_near_a_zero_optimum() -> None:
     obs = np.random.default_rng(1).normal(size=(64, 4))
     a = net.act(norm(obs), deterministic=True)
     assert np.abs(a).mean() < 0.2 and np.abs(a).max() < 1.0, np.abs(a).mean()
+
+
+def _standing_env(ground_support: bool) -> TrackingEnv:
+    """The toy body holding its first pose still, soles calibrated onto the floor."""
+    kin = _kin_model()
+    q = np.repeat(_smooth_motion(kin, T=60)[:1], 120, axis=0)
+    q[:, 2] = 0.95
+    ref = Reference.from_qpos(kin, q, 120.0)
+    segs = _toy_segments()
+    ceil = {n: 200.0 for n in dof_names(kin) if not n.startswith("root_")}
+    sim = build_sim_model(segs, ceil, foot_contacts(kin, q, segs), timestep=1 / 1200)
+    ends = {"r_foot": ("r_foot", np.zeros(3)), "l_foot": ("l_foot", np.zeros(3))}
+    return TrackingEnv(sim, ref, ends, config=EnvConfig(ground_support=ground_support))
+
+
+def test_ground_support_carries_body_weight_in_stance() -> None:
+    # Known answer: standing still, the feet must supply the whole root load (body weight),
+    # leaving the helper nothing; without ground support the root needs the full weight.
+    weight = None
+    for support in (False, True):
+        env = _standing_env(support)
+        env.reset(start_frame=0)
+        if support:  # settle onto the floor, so the soles are in the contact list
+            env.helper_scale = 0.0
+            for _ in range(3):
+                env.step(np.zeros(env.n_act))
+        weight = env.mass * 9.81
+        root_force = np.linalg.norm(env._computed_torque(env.time)[env.root][:3])
+        if support:
+            assert root_force < 0.02 * weight, root_force / weight
+        else:
+            assert abs(root_force - weight) < 0.05 * weight, root_force / weight
+
+
+def test_ground_support_lets_the_body_stand_without_help() -> None:
+    env = _standing_env(True)
+    env.reset(start_frame=0)
+    env.helper_scale = 0.0
+    for _ in range(90):  # one second
+        _, _, done, info = env.step(np.zeros(env.n_act))
+        assert not done, info
+    q_r, _ = env._ref_state(env.time)
+    assert np.linalg.norm(env.d.qpos[:3] - q_r[:3]) < 0.02
