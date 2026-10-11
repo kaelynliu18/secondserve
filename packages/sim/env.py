@@ -52,6 +52,10 @@ class EnvConfig:
     # damping 2 sqrt(K I) integrated implicitly as joint damping (see `_stance_gains`).
     stance_kappa: float = 0.0
     stance_keys: tuple[str, ...] = ("hip", "knee", "ankle", "lumbar", "thoracic")
+    # Contact friction: MuJoCo's default pyramidal cone with impratio 1 lets contacts slip
+    # under load; the elliptic cone with a higher impratio grips harder (MuJoCo docs).
+    elliptic_cone: bool = False
+    impratio: float = 1.0
     weights: dict[str, float] = field(
         default_factory=lambda: {"pose": 0.5, "vel": 0.05, "end": 0.25, "com": 0.2}
     )
@@ -68,8 +72,12 @@ class TrackingEnv:
         config: EnvConfig | None = None, seed: int = 0,
     ) -> None:  # fmt: skip
         self.cfg = config or EnvConfig()
-        if self.cfg.stance_kappa > 0:
-            model = copy.deepcopy(model)  # joint damping is changed below; keep the caller's
+        contact = self.cfg.elliptic_cone or self.cfg.impratio != 1.0
+        if self.cfg.stance_kappa > 0 or contact:
+            model = copy.deepcopy(model)  # damping or options change below; keep the caller's
+        if self.cfg.elliptic_cone:
+            model.opt.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
+        model.opt.impratio = self.cfg.impratio
         self.m, self.ref = model, ref
         self.d = mujoco.MjData(model)
         self.rng = np.random.default_rng(seed)

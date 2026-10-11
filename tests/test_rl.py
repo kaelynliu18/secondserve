@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import copy
+
+import mujoco
 import numpy as np
 
 from secondserve.sim.env import EnvConfig, TrackingEnv
@@ -214,3 +217,12 @@ def test_stance_stiffness_damps_a_copy_of_the_model() -> None:
     ceil = dict(zip(env.act_dof.tolist(), env.ceiling, strict=True))
     k = dict(zip(env._stiff.tolist(), env._k, strict=True))
     assert all(np.isclose(k[i], 1.0 * ceil[i]) for i in legs)
+
+
+def test_contact_options_apply_to_a_copy_of_the_model() -> None:
+    env = _env(config=EnvConfig(elliptic_cone=True, impratio=10.0))
+    assert env.m.opt.cone == mujoco.mjtCone.mjCONE_ELLIPTIC and env.m.opt.impratio == 10.0
+    caller = copy.deepcopy(env.m)
+    caller.opt.cone, caller.opt.impratio = mujoco.mjtCone.mjCONE_PYRAMIDAL, 1.0
+    TrackingEnv(caller, env.ref, env.end_points, EnvConfig(elliptic_cone=True, impratio=10.0))
+    assert caller.opt.cone == mujoco.mjtCone.mjCONE_PYRAMIDAL and caller.opt.impratio == 1.0
