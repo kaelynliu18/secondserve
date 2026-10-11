@@ -170,6 +170,8 @@ def train(
     make_env: Callable, cfg: PPOConfig, log: Callable[[dict], None] = print,
     evaluate: Callable[[ActorCritic, RunningNorm, int], dict] | None = None,
     eval_every: int = 10,
+    checkpoint: Callable[[ActorCritic, RunningNorm, int], None] | None = None,
+    checkpoint_every: int = 50,
 ) -> tuple[ActorCritic, RunningNorm]:  # fmt: skip
     """Train a tracking policy; `make_env(seed)` builds one environment."""
     torch.manual_seed(cfg.seed)
@@ -259,5 +261,7 @@ def train(
         if evaluate and ((update + 1) % eval_every == 0 or update == n_updates - 1):
             stats.update(evaluate(net, norm, update + 1))
         log(stats)
+        if checkpoint and (update + 1) % checkpoint_every == 0:
+            checkpoint(net, norm, update + 1)
     venv.close()
     return net, norm

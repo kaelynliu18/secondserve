@@ -121,12 +121,17 @@ def main() -> None:
         log_f.flush()
         print({k: (round(v, 4) if isinstance(v, float) else v) for k, v in stats.items()})
 
+    def save(n: ActorCritic, z: RunningNorm, update: int, name: str = "policy.pt") -> None:
+        torch.save({"net": n.state_dict(), "norm_mean": z.mean, "norm_var": z.var,
+                    "norm_count": z.count, "config": vars(cfg), "clip": args.clip,
+                    "update": update}, run_dir / name)  # fmt: skip
+
     net, norm = train(
         functools.partial(make_env, spec=args.clip), cfg, log,
         evaluate=lambda n, z, u: evaluate(clip, eval_env, n, z), eval_every=10,
+        checkpoint=lambda n, z, u: save(n, z, u, "checkpoint.pt"), checkpoint_every=50,
     )  # fmt: skip
-    torch.save({"net": net.state_dict(), "norm_mean": norm.mean, "norm_var": norm.var,
-                "config": vars(cfg), "clip": args.clip}, run_dir / "policy.pt")  # fmt: skip
+    save(net, norm, -1)
     final = evaluate(clip, eval_env, net, norm)
     (run_dir / "eval.json").write_text(json.dumps(final, indent=2) + "\n")
     print("final eval (helper 0):", final)
