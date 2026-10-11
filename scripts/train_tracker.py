@@ -62,10 +62,24 @@ def load_clip(spec: str) -> Clip:
     raise ValueError(f"unknown clip kind {kind!r}")
 
 
-def make_env(seed: int, spec: str, ground_support: bool = False) -> TrackingEnv:
+def make_env(seed: int, spec: str, env_kw: dict | None = None) -> TrackingEnv:
     c = load_clip(spec)
-    cfg = EnvConfig(ground_support=ground_support)
-    return TrackingEnv(c.sim, c.ref, c.end_points, config=cfg, seed=seed)
+    return TrackingEnv(c.sim, c.ref, c.end_points, config=EnvConfig(**(env_kw or {})), seed=seed)
+
+
+def parse_env(items: list[str]) -> dict:
+    """`key=value` pairs -> EnvConfig overrides; values parsed as JSON (true, 2.0, ...),
+    and `root_bandwidth_hz=2` becomes root_bandwidth = 2 pi x 2 rad/s."""
+    out = {}
+    for item in items:
+        key, val = item.split("=", 1)
+        v = json.loads(val)
+        if key == "root_bandwidth_hz":
+            key, v = "root_bandwidth", 2 * np.pi * v
+        if key not in EnvConfig.__dataclass_fields__:
+            raise SystemExit(f"unknown EnvConfig field {key!r}")
+        out[key] = v
+    return out
 
 
 def evaluate(
@@ -109,6 +123,9 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--ground-support", action="store_true",
                         help="feet carry the root load in the control law (EnvConfig)")  # fmt: skip
+    parser.add_argument("--env", nargs="*", default=[], metavar="KEY=VALUE",
+                        help="EnvConfig overrides, e.g. stance_kappa=1")  # fmt: skip
+    parser.add_argument("--tag", default="", help="suffix for the run directory")
     args = parser.parse_args()
     cfg = CONFIGS[args.config]
     if args.workers is not None:
@@ -119,16 +136,18 @@ def main() -> None:
     suffix = ("" if args.seed == 0 else f"_seed{args.seed}") + (
         "_gs" if args.ground_support else ""
     )
+    suffix += f"_{args.tag}" if args.tag else ""
+    env_kw = parse_env(args.env) | ({"ground_support": True} if args.ground_support else {})
     run_dir = REPO_ROOT / "runs" / f"{args.clip.replace(':', '_')}_{args.config}{suffix}"
     run_dir.mkdir(parents=True, exist_ok=True)
     clip = load_clip(args.clip)
-    env_cfg = EnvConfig(ground_support=args.ground_support)
+    env_cfg = EnvConfig(**env_kw)
     eval_env = TrackingEnv(clip.sim, clip.ref, clip.end_points, config=env_cfg, seed=10_000)
     from secondserve.results import git_state
 
     commit, dirty = git_state()
     meta = {"clip": args.clip, "config": args.config, "seed": args.seed,
-            "ground_support": args.ground_support, "commit": commit,
+            "ground_support": args.ground_support, "env": env_kw, "commit": commit,
             "dirty": dirty, "machine": platform.machine(), "platform": platform.platform(),
             "processor": platform.processor()}  # fmt: skip
     (run_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
@@ -150,7 +169,7 @@ def main() -> None:
                     "update": update}, run_dir / name)  # fmt: skip
 
     net, norm = train(
-        functools.partial(make_env, spec=args.clip, ground_support=args.ground_support), cfg, log,
+        functools.partial(make_env, spec=args.clip, env_kw=env_kw), cfg, log,
         evaluate=lambda n, z, u: {
             **evaluate(clip, eval_env, n, z),
             **{f"{k}_at_train_helper": v for k, v in evaluate(

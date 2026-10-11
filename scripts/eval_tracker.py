@@ -53,7 +53,8 @@ def main() -> None:
         meta.get("clip") or torch.load(args.run_dir / "policy.pt", weights_only=False)["clip"]
     )
     clip = load_clip(clip_spec)
-    env_cfg = EnvConfig(ground_support=meta.get("ground_support", False))
+    env_kw = meta.get("env") or {"ground_support": meta.get("ground_support", False)}
+    env_cfg = EnvConfig(**env_kw)
     env = TrackingEnv(clip.sim, clip.ref, clip.end_points, config=env_cfg, seed=10_000)
     net, norm, _ = load_policy(args.run_dir, env.obs_dim, env.n_act)
     out = evaluate(clip, env, net, norm)

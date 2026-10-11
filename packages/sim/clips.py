@@ -56,6 +56,30 @@ def _stabilise_hands(sim: mujoco.MjModel) -> None:
     sim.opt.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
 
 
+# Joint ranges (design 6.2: "range-of-motion clip plus a small margin"). The public clips
+# are their own range-of-motion data: each joint may move over the range it uses in the
+# clip plus this margin. Without limits, stance ankles spun through 260 degrees about the
+# shin while the body tried to stand still; real joints stop at ligaments and bone.
+RANGE_MARGIN = np.radians(20.0)
+
+
+def apply_joint_ranges(sim: mujoco.MjModel, qpos: np.ndarray, margin: float = RANGE_MARGIN) -> None:
+    """Limit every hinge to [min, max] of its angle over `qpos` (T, nq) +- `margin` (rad),
+    and every ball joint to its largest rotation from the zero pose + `margin` (at most
+    pi). The free root is left unlimited."""
+    for j in range(sim.njnt):
+        adr, kind = sim.jnt_qposadr[j], sim.jnt_type[j]
+        if kind == mujoco.mjtJoint.mjJNT_HINGE:
+            lo, hi = qpos[:, adr].min() - margin, qpos[:, adr].max() + margin
+        elif kind == mujoco.mjtJoint.mjJNT_BALL:
+            w = np.clip(np.abs(qpos[:, adr]), 0.0, 1.0)
+            lo, hi = 0.0, min(np.pi, float((2 * np.arccos(w)).max()) + margin)
+        else:
+            continue
+        sim.jnt_limited[j] = 1
+        sim.jnt_range[j] = (lo, hi)
+
+
 @dataclass
 class Clip:
     """sim: MuJoCo model with floor, soles and motors. kin: kinematic model (with marker
@@ -96,6 +120,7 @@ def bath_clip(trial_id: int) -> Clip:
     contacts = foot_contacts(body.model, body.qpos, body.segments)
     sim = build_sim_model(body.segments, ceilings, contacts, SIM_TIMESTEP, f"bath_{trial_id}")
     _stabilise_hands(sim)
+    apply_joint_ranges(sim, ref.qpos)
     racket = next(x for x in body.segments if x.name == "racket")
     seg = {x.name: x for x in body.segments}
     end_points = {
@@ -136,6 +161,7 @@ def driveline_clip(session_pitch: str) -> Clip:
     sim = build_sim_model(body.segments, ceilings, contacts, SIM_TIMESTEP,
                           f"driveline_{session_pitch}", floor_slope=slope)  # fmt: skip
     _stabilise_hands(sim)
+    apply_joint_ranges(sim, ref.qpos)
     seg = {x.name: x for x in body.segments}
     hand = "r_hand" if p.throws == "R" else "l_hand"
     end_points = {

@@ -7,7 +7,9 @@ DeepMimic-style (Peng et al. 2018) on our body:
   With `ground_support`, the feet carry as much of the root load as unilateral,
   friction-limited contact allows, and the matching torques go to the joints. A pelvis
   "helper" (residual force control, Yuan and Kitani 2020) is automatic: the root part the
-  feet cannot supply, capped, scaled by `helper_scale`, which the training
+  feet cannot supply, up to a cap of `helper_scale` x (3 BW force, 1 BW m torque). The cap,
+  not the force, is scaled, so the helper level is a physical limit (an earlier version
+  scaled the demanded force, which still reached 0.7 BW on average at scale 0.05). The training
   curriculum lowers to zero; the twin is evaluated with it at zero (design section 7.1).
 - Observation: pelvis height, gravity direction and velocities in the pelvis frame,
   joint positions and velocities, clip phase, and the tangent-space error to the next
@@ -22,6 +24,7 @@ World frame, metres, seconds, radians.
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 
 import mujoco
@@ -37,6 +40,7 @@ G = 9.81
 class EnvConfig:
     control_hz: float = 90.0
     ct_bandwidth: float = 2 * np.pi * 8  # rad/s, computed-torque feedback (Kp = w^2, Kd = 2w)
+    root_bandwidth: float | None = None  # rad/s for the pelvis dofs; None: ct_bandwidth
     action_scale: float = 0.15  # rad of target offset per unit action (inside computed torque)
     helper_force_cap_bw: float = 3.0  # cap on the helper force, body weights
     helper_torque_cap_bw_m: float = 1.0  # cap on the helper torque, body weight x metres
@@ -44,6 +48,10 @@ class EnvConfig:
     ground_support: bool = False  # feet carry the root load in the control law; experimental
     support_mu: float = 0.8  # friction coefficient assumed when sharing load between soles
     support_cap_bw: float = 3.0  # most total ground force the control law may ask the feet for
+    # Stance stiffness: extra joint stiffness kappa x ceiling (N m per rad) on these dofs, with
+    # damping 2 sqrt(K I) integrated implicitly as joint damping (see `_stance_gains`).
+    stance_kappa: float = 0.0
+    stance_keys: tuple[str, ...] = ("hip", "knee", "ankle", "lumbar", "thoracic")
     weights: dict[str, float] = field(
         default_factory=lambda: {"pose": 0.5, "vel": 0.05, "end": 0.25, "com": 0.2}
     )
@@ -59,7 +67,10 @@ class TrackingEnv:
         self, model: mujoco.MjModel, ref: Reference, end_points: dict[str, tuple[str, np.ndarray]],
         config: EnvConfig | None = None, seed: int = 0,
     ) -> None:  # fmt: skip
-        self.m, self.ref, self.cfg = model, ref, config or EnvConfig()
+        self.cfg = config or EnvConfig()
+        if self.cfg.stance_kappa > 0:
+            model = copy.deepcopy(model)  # joint damping is changed below; keep the caller's
+        self.m, self.ref = model, ref
         self.d = mujoco.MjData(model)
         self.rng = np.random.default_rng(seed)
         names = dof_names(model)
@@ -79,7 +90,34 @@ class TrackingEnv:
         self._soles = [g for g in range(model.ngeom)
                        if model.geom_type[g] == sphere and model.geom_group[g] == 2]  # fmt: skip
         self._floor = next((g for g in range(model.ngeom) if model.geom(g).name == "floor"), None)
+        self._stiff, self._k, self._c = self._stance_gains(names)
         self.obs_dim = len(self._observe())
+
+    def _stance_gains(self, names: list[str]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Stiffness K = kappa x ceiling on stance dofs, damping C = 2 sqrt(K I) with I the
+        dof's own inertia at the first reference pose (critically damped when the limb swings
+        free), added to MuJoCo joint damping so it is integrated implicitly. The computed-
+        torque gains scale with the free-floating inertia, which for a foot is tiny: a
+        standing ankle had about 2 N m per rad and the feet rolled; explicit stiffness of this
+        size on a 1 kg foot blew up within 0.02 s (decision 015)."""
+        empty = np.zeros(0, int), np.zeros(0), np.zeros(0)
+        if self.cfg.stance_kappa <= 0:
+            return empty
+        idx = np.array(
+            [i for i in self.joint_dofs if any(k in names[i] for k in self.cfg.stance_keys)]
+        )
+        if not len(idx):
+            return empty
+        ceil = dict(zip(self.act_dof.tolist(), self.ceiling, strict=True))
+        k = self.cfg.stance_kappa * np.array([ceil[i] for i in idx])
+        d = mujoco.MjData(self.m)
+        d.qpos[:] = self.ref.qpos[0]
+        mujoco.mj_forward(self.m, d)
+        full = np.zeros((self.m.nv, self.m.nv))
+        mujoco.mj_fullM(self.m, d, full)
+        c = 2 * np.sqrt(k * np.diag(full)[idx])
+        self.m.dof_damping[idx] += c
+        return idx, k, c
 
     # -- reference helpers ------------------------------------------------------------
     def _ref_state(self, t: float) -> tuple[np.ndarray, np.ndarray]:
@@ -110,10 +148,12 @@ class TrackingEnv:
         offset[self.joint_dofs] = self.cfg.action_scale * a
         t_next = self.time + self.ctrl_dt
         bad_before = self._bad_count()
+        helper_f = 0.0
         for k in range(self.substeps):
             tau = self._computed_torque(self.time + k * self.m.opt.timestep, offset)
             self.d.ctrl[:] = np.clip(tau[self.act_dof] / self.ceiling, -1.0, 1.0)
-            helper = self._cap_helper(self.helper_scale * tau[self.root])
+            helper = self._cap_helper(tau[self.root], self.helper_scale)
+            helper_f += np.linalg.norm(helper[:3]) / self.substeps
             self.d.qfrc_applied[:] = 0.0
             self.d.qfrc_applied[self.root] = helper
             mujoco.mj_step(self.m, self.d)
@@ -135,7 +175,7 @@ class TrackingEnv:
                 },
             )
         reward, info = self._reward()
-        info["helper_bw"] = float(np.linalg.norm(helper[:3]) / (self.mass * G))
+        info["helper_bw"] = float(helper_f / (self.mass * G))  # mean over the control step
         done = info["terminated"] or self.time >= self.ref.duration - self.ctrl_dt
         info["truncated"] = done and not info["terminated"]
         return self._observe(), reward, done, info
@@ -167,12 +207,18 @@ class TrackingEnv:
         flags = self.m.opt.disableflags
         self.m.opt.disableflags = flags | mujoco.mjtDisableBit.mjDSBL_CONTACT
         try:
-            self.d.qacc[:] = a_r + w * w * e + 2 * w * (v_r - self.d.qvel)
+            fb = w * w * e + 2 * w * (v_r - self.d.qvel)
+            wr = self.cfg.root_bandwidth
+            if wr is not None:  # softer pelvis feedback: stiff root demands swamped the legs
+                fb[self.root] = wr * wr * e[self.root] + 2 * wr * (v_r - self.d.qvel)[self.root]
+            self.d.qacc[:] = a_r + fb
             mujoco.mj_inverse(self.m, self.d)
             tau = self.d.qfrc_inverse.copy()
         finally:
             self.m.opt.disableflags = flags
             self.d.qacc[:] = saved
+        if len(self._stiff):  # spring toward the target; -C v is the implicit joint damping
+            tau[self._stiff] += self._k * e[self._stiff] + self._c * v_r[self._stiff]
         if self.cfg.ground_support:
             tau = self._ground_support(tau, touching)
         return tau
@@ -222,14 +268,17 @@ class TrackingEnv:
             f *= cap / total
         return tau - jac.T @ f
 
-    def _cap_helper(self, h: np.ndarray) -> np.ndarray:
+    def _cap_helper(self, h: np.ndarray, scale: float = 1.0) -> np.ndarray:
         """Cap the helper's force and torque; an uncapped helper chasing reference artefacts
         reached 200,000 N and blew up the simulation (decision 014)."""
         if not h.any():
             return h
         w = self.mass * G
         f, t = np.linalg.norm(h[:3]), np.linalg.norm(h[3:])
-        cf, ct = self.cfg.helper_force_cap_bw * w, self.cfg.helper_torque_cap_bw_m * w
+        cf, ct = (
+            scale * self.cfg.helper_force_cap_bw * w,
+            scale * self.cfg.helper_torque_cap_bw_m * w,
+        )
         return np.r_[h[:3] * min(1.0, cf / max(f, 1e-9)), h[3:] * min(1.0, ct / max(t, 1e-9))]
 
     def _reward(self) -> tuple[float, dict]:

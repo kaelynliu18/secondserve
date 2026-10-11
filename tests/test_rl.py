@@ -188,3 +188,29 @@ def test_ground_support_lets_the_body_stand_without_help() -> None:
         assert not done, info
     q_r, _ = env._ref_state(env.time)
     assert np.linalg.norm(env.d.qpos[:3] - q_r[:3]) < 0.02
+
+
+def test_helper_scale_limits_the_force_in_body_weights() -> None:
+    # The helper level scales the cap (3 BW at level 1), not the demanded force: at level 0.1
+    # the applied force can never exceed 0.3 BW, however large the demand.
+    env = _env()
+    env.reset(start_frame=0)
+    env.helper_scale = 0.1
+    for _ in range(10):
+        _, _, done, info = env.step(np.zeros(env.n_act))
+        assert info["helper_bw"] <= 0.1 * env.cfg.helper_force_cap_bw + 1e-9
+        if done:
+            break
+
+
+def test_stance_stiffness_damps_a_copy_of_the_model() -> None:
+    base = _env()
+    before = base.m.dof_damping.copy()
+    env = TrackingEnv(base.m, base.ref, base.end_points, config=EnvConfig(stance_kappa=1.0))
+    assert np.array_equal(base.m.dof_damping, before)  # the caller's model is untouched
+    names = dof_names(env.m)
+    legs = [i for i in env.joint_dofs if "knee" in names[i]]
+    assert len(legs) and np.all(env.m.dof_damping[legs] > before[legs])
+    ceil = dict(zip(env.act_dof.tolist(), env.ceiling, strict=True))
+    k = dict(zip(env._stiff.tolist(), env._k, strict=True))
+    assert all(np.isclose(k[i], 1.0 * ceil[i]) for i in legs)

@@ -218,6 +218,7 @@ def train(
         boot = np.zeros((T, N), np.float32)  # value of the final obs at time-limit truncation
         finished_ret, finished_len = [], []
         mean_abs = np.zeros((T, N), np.float32)
+        helper_bw = []  # actual helper force per control step, body weights
         for t in range(T):
             o = norm(obs_raw)
             with torch.no_grad():
@@ -233,6 +234,8 @@ def train(
             buf_r[t] = [x[1] for x in out]
             buf_d[t] = [x[2] for x in out]
             for i, (_, r, d, info) in enumerate(out):
+                if "helper_bw" in info and np.isfinite(info["helper_bw"]):
+                    helper_bw.append(info["helper_bw"])
                 ep_ret[i] += r
                 ep_len[i] += 1
                 if d:
@@ -295,6 +298,8 @@ def train(
             "reward": float(buf_r.mean()), "log_std": float(net.log_std.mean()),
             "fall_rate": float(fall_rate), "kl": kl, "epochs_run": epochs_run,
             "action_mean_abs": float(mean_abs.mean()),
+            "helper_bw_mean": float(np.mean(helper_bw)) if helper_bw else float("nan"),
+            "helper_bw_p95": float(np.percentile(helper_bw, 95)) if helper_bw else float("nan"),
         }  # fmt: skip
         if evaluate and ((update + 1) % eval_every == 0 or update == n_updates - 1):
             stats.update(evaluate(net, norm, update + 1))
