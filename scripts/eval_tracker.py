@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from train_tracker import evaluate, load_clip  # noqa: E402
 
 from secondserve.results import write_result  # noqa: E402
-from secondserve.sim.env import TrackingEnv  # noqa: E402
+from secondserve.sim.env import EnvConfig, TrackingEnv  # noqa: E402
 from secondserve.sim.ppo import ActorCritic, PPOConfig, RunningNorm  # noqa: E402
 
 
@@ -53,7 +53,8 @@ def main() -> None:
         meta.get("clip") or torch.load(args.run_dir / "policy.pt", weights_only=False)["clip"]
     )
     clip = load_clip(clip_spec)
-    env = TrackingEnv(clip.sim, clip.ref, clip.end_points, seed=10_000)
+    env_cfg = EnvConfig(ground_support=meta.get("ground_support", False))
+    env = TrackingEnv(clip.sim, clip.ref, clip.end_points, config=env_cfg, seed=10_000)
     net, norm, _ = load_policy(args.run_dir, env.obs_dim, env.n_act)
     out = evaluate(clip, env, net, norm)
     print(json.dumps(out, indent=2))

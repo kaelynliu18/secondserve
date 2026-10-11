@@ -23,7 +23,7 @@ import torch
 
 from secondserve.paths import REPO_ROOT
 from secondserve.sim.clips import Clip, bath_clip, driveline_clip
-from secondserve.sim.env import TrackingEnv
+from secondserve.sim.env import EnvConfig, TrackingEnv
 from secondserve.sim.ppo import ActorCritic, PPOConfig, RunningNorm, train
 from secondserve.sim.tracking import joint_angle_error, point_speed
 
@@ -62,9 +62,10 @@ def load_clip(spec: str) -> Clip:
     raise ValueError(f"unknown clip kind {kind!r}")
 
 
-def make_env(seed: int, spec: str) -> TrackingEnv:
+def make_env(seed: int, spec: str, ground_support: bool = False) -> TrackingEnv:
     c = load_clip(spec)
-    return TrackingEnv(c.sim, c.ref, c.end_points, seed=seed)
+    cfg = EnvConfig(ground_support=ground_support)
+    return TrackingEnv(c.sim, c.ref, c.end_points, config=cfg, seed=seed)
 
 
 def evaluate(
@@ -106,6 +107,8 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=None, help="override worker processes")
     parser.add_argument("--steps", type=int, default=None, help="override total steps")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--ground-support", action="store_true",
+                        help="feet carry the root load in the control law (EnvConfig)")  # fmt: skip
     args = parser.parse_args()
     cfg = CONFIGS[args.config]
     if args.workers is not None:
@@ -113,15 +116,19 @@ def main() -> None:
     if args.steps is not None:
         cfg.total_steps = args.steps
     cfg.seed = args.seed
-    suffix = "" if args.seed == 0 else f"_seed{args.seed}"
+    suffix = ("" if args.seed == 0 else f"_seed{args.seed}") + (
+        "_gs" if args.ground_support else ""
+    )
     run_dir = REPO_ROOT / "runs" / f"{args.clip.replace(':', '_')}_{args.config}{suffix}"
     run_dir.mkdir(parents=True, exist_ok=True)
     clip = load_clip(args.clip)
-    eval_env = TrackingEnv(clip.sim, clip.ref, clip.end_points, seed=10_000)
+    env_cfg = EnvConfig(ground_support=args.ground_support)
+    eval_env = TrackingEnv(clip.sim, clip.ref, clip.end_points, config=env_cfg, seed=10_000)
     from secondserve.results import git_state
 
     commit, dirty = git_state()
-    meta = {"clip": args.clip, "config": args.config, "seed": args.seed, "commit": commit,
+    meta = {"clip": args.clip, "config": args.config, "seed": args.seed,
+            "ground_support": args.ground_support, "commit": commit,
             "dirty": dirty, "machine": platform.machine(), "platform": platform.platform(),
             "processor": platform.processor()}  # fmt: skip
     (run_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
@@ -143,7 +150,7 @@ def main() -> None:
                     "update": update}, run_dir / name)  # fmt: skip
 
     net, norm = train(
-        functools.partial(make_env, spec=args.clip), cfg, log,
+        functools.partial(make_env, spec=args.clip, ground_support=args.ground_support), cfg, log,
         evaluate=lambda n, z, u: {
             **evaluate(clip, eval_env, n, z),
             **{f"{k}_at_train_helper": v for k, v in evaluate(
