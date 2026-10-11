@@ -109,6 +109,7 @@ def to_mjcf(
     actuators: dict[str, float] | None = None,
     timestep: float = 0.002,
     floor_slope: float = 0.0,
+    soles: dict[str, list[tuple[str, np.ndarray, np.ndarray, np.ndarray]]] | None = None,
 ) -> str:
     """MJCF text for the body.
 
@@ -117,7 +118,9 @@ def to_mjcf(
     sites: segment -> [(marker name, (3,) position in the segment frame, metres)]; each
         becomes a site named `m_<marker>`, used as a virtual marker by inverse kinematics.
     contacts: segment -> [(name, (3,) position in the segment frame, radius)]; contact
-        spheres (the only geoms that collide).
+        spheres (the only geoms that collide, with `soles`).
+    soles: segment -> [(name, (3,) centre, (3,) half sizes, (4,) quat)] in the segment
+        frame; flat box soles, an alternative to the spheres.
     actuators: dof name -> torque ceiling (N m). Hinges are named `<joint>_<axis>`, ball
         joint axes `<joint>_<x|y|z>` too. Each becomes a motor with ctrl in [-1, 1] and
         gear equal to its ceiling, so torque = activation x ceiling.
@@ -153,6 +156,11 @@ def to_mjcf(
             lines.append(
                 f'{ind}  <geom name="{cname}" type="sphere" pos="{_f(pos)}" size="{rad:.4g}" '
                 f'group="2" friction="1.0 0.02 0.002"/>'
+            )
+        for cname, pos, half, q in (soles or {}).get(s.name, []):
+            lines.append(
+                f'{ind}  <geom name="{cname}" type="box" pos="{_f(pos)}" size="{_f(half)}" '
+                f'quat="{_f(q)}" group="2" friction="1.0 0.02 0.002"/>'
             )
         for marker, pos in (sites or {}).get(s.name, []):
             lines.append(f'{ind}  <site name="m_{marker}" pos="{_f(pos)}" size="0.008" group="3"/>')

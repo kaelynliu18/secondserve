@@ -86,9 +86,7 @@ class TrackingEnv:
         self.n_act = len(self.joint_dofs)
         self.time = 0.0
         self._ref_d = mujoco.MjData(model)
-        sphere = mujoco.mjtGeom.mjGEOM_SPHERE
-        self._soles = [g for g in range(model.ngeom)
-                       if model.geom_type[g] == sphere and model.geom_group[g] == 2]  # fmt: skip
+        self._soles = {g for g in range(model.ngeom) if model.geom_group[g] == 2}
         self._floor = next((g for g in range(model.ngeom) if model.geom(g).name == "floor"), None)
         self._stiff, self._k, self._c = self._stance_gains(names)
         self.obs_dim = len(self._observe())
@@ -195,9 +193,13 @@ class TrackingEnv:
         large contact forces whenever the desired motion pressed a foot into the floor and
         blew up both the serve and a toy test (decision 014)."""
         q_r, v_r, a_r = self.ref.at(self.m, t)
-        # Soles the simulator has in contact now (from the last forward pass; mj_inverse
-        # below runs without contact and clears the list).
-        touching = {int(g) for c in self.d.contact[: self.d.ncon] for g in (c.geom1, c.geom2)}
+        # Sole contact points the simulator has now (from the last forward pass; mj_inverse
+        # below runs without contact and clears the list): (world point, body id).
+        touching = []
+        for c in self.d.contact[: self.d.ncon]:
+            for g in (int(c.geom1), int(c.geom2)):
+                if g in self._soles:
+                    touching.append((c.pos.copy(), int(self.m.geom_bodyid[g])))
         e = np.zeros(self.m.nv)
         mujoco.mj_differentiatePos(self.m, e, 1.0, self.d.qpos, q_r)
         if offset is not None:
@@ -223,9 +225,11 @@ class TrackingEnv:
             tau = self._ground_support(tau, touching)
         return tau
 
-    def _ground_support(self, tau: np.ndarray, touching: set[int]) -> np.ndarray:
-        """Let the feet carry the root load: choose contact forces f at the sole spheres in
-        `touching` (geom ids the simulator has in contact), unilateral and inside a
+    def _ground_support(
+        self, tau: np.ndarray, touching: list[tuple[np.ndarray, int]]
+    ) -> np.ndarray:
+        """Let the feet carry the root load: choose contact forces f at the sole contact
+        points in `touching` ((world point, body id) from the simulator), unilateral and inside a
         linearised friction cone of `support_mu`, that best supply the root part of `tau`
         (non-negative least squares, lightly regularised, total capped), and move their
         effect onto the joints: tau - J^T f. The root part left over is what the
@@ -233,17 +237,13 @@ class TrackingEnv:
         inverse sized stance-leg torques by the free-floating mass matrix, so one unit of
         action bought about 1-2 N m at the ankles against tens needed to stand (decision
         014). Uses the kinematics `mj_inverse` just computed. tau: (nv,), returned (nv,)."""
-        if self._floor is None or not self._soles:
+        if self._floor is None or not touching:
             return tau
         n = self.d.geom_xmat[self._floor].reshape(3, 3)[:, 2]
-        pts, bodies = [], []
-        for g in self._soles:
-            if g in touching:  # a sole only near the floor may be lifting off: no load
-                c, r = self.d.geom_xpos[g], self.m.geom_size[g, 0]
-                pts.append(c - r * n)
-                bodies.append(self.m.geom_bodyid[g])
-        if not pts:
-            return tau
+        # Only points the simulator has in contact: a sole merely near the floor may be
+        # lifting off, and loading it spun the light foot.
+        pts = [p for p, _ in touching]
+        bodies = [b for _, b in touching]
         t1 = np.cross(n, [1.0, 0.0, 0.0] if abs(n[0]) < 0.9 else [0.0, 1.0, 0.0])
         t1 /= np.linalg.norm(t1)
         t2 = np.cross(n, t1)

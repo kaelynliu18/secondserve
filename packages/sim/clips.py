@@ -80,6 +80,16 @@ def apply_joint_ranges(sim: mujoco.MjModel, qpos: np.ndarray, margin: float = RA
         sim.jnt_range[j] = (lo, hi)
 
 
+def set_sole_condim(sim: mujoco.MjModel, condim: int) -> None:
+    """MuJoCo contact dimension for soles and floor: 3 is sliding friction only; 4 adds
+    torsional friction (the friction attribute's second value, 0.02 m), 6 also rolling.
+    With 3, a foot on one sphere spun freely (up to 15 rad/s) while the recorded foot stood
+    still; 4 raised the trained pitch policy from 41% to 58% of the clip (decision 015)."""
+    for g in range(sim.ngeom):
+        if sim.geom_group[g] == 2 or sim.geom(g).name == "floor":
+            sim.geom_condim[g] = condim
+
+
 @dataclass
 class Clip:
     """sim: MuJoCo model with floor, soles and motors. kin: kinematic model (with marker
@@ -108,7 +118,7 @@ def _apply_floors(ceilings: dict[str, float], mass_kg: float) -> dict[str, float
     return out
 
 
-def bath_clip(trial_id: int) -> Clip:
+def bath_clip(trial_id: int, sole: str = "spheres", condim: int = 3) -> Clip:
     """A Bath serve as a tracking clip (right-handed player; racket on the right hand)."""
     s = bath.load_trial(trial_id)
     _, mass = bath_defaults(s.markers)
@@ -118,9 +128,12 @@ def bath_clip(trial_id: int) -> Clip:
     ref = Reference.from_qpos(body.model, body.qpos, s.rate_hz)
     ceilings = _apply_floors(torque_ceilings_from_reference(body.model, ref), mass)
     contacts = foot_contacts(body.model, body.qpos, body.segments)
-    sim = build_sim_model(body.segments, ceilings, contacts, SIM_TIMESTEP, f"bath_{trial_id}")
+    sim = build_sim_model(
+        body.segments, ceilings, contacts, SIM_TIMESTEP, f"bath_{trial_id}", sole=sole
+    )
     _stabilise_hands(sim)
     apply_joint_ranges(sim, ref.qpos)
+    set_sole_condim(sim, condim)
     racket = next(x for x in body.segments if x.name == "racket")
     seg = {x.name: x for x in body.segments}
     end_points = {
@@ -144,7 +157,7 @@ def mound_slope(markers: np.ndarray, throws: str, foot_plant_frame: int) -> floa
     return float((z_r - lh[2]) / (lh[1] - y_r))
 
 
-def driveline_clip(session_pitch: str) -> Clip:
+def driveline_clip(session_pitch: str, sole: str = "spheres", condim: int = 3) -> Clip:
     """A Driveline pitch as a tracking clip. The ball is the throwing hand's end point
     (decision 003); `contact_frame` is ball release (Driveline's BR event)."""
     index = driveline.load_index()
@@ -159,9 +172,10 @@ def driveline_clip(session_pitch: str) -> Clip:
     slope = mound_slope(p.markers, p.throws, fp)
     contacts = foot_contacts(body.model, body.qpos, body.segments, ground_slope=slope)
     sim = build_sim_model(body.segments, ceilings, contacts, SIM_TIMESTEP,
-                          f"driveline_{session_pitch}", floor_slope=slope)  # fmt: skip
+                          f"driveline_{session_pitch}", floor_slope=slope, sole=sole)  # fmt: skip
     _stabilise_hands(sim)
     apply_joint_ranges(sim, ref.qpos)
+    set_sole_condim(sim, condim)
     seg = {x.name: x for x in body.segments}
     hand = "r_hand" if p.throws == "R" else "l_hand"
     end_points = {

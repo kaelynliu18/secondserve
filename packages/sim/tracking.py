@@ -141,19 +141,48 @@ def foot_contacts(
     return out
 
 
+def sole_boxes(
+    contacts: dict[str, list[tuple[str, np.ndarray, float]]], thickness: float = 0.01
+) -> dict[str, list[tuple[str, np.ndarray, np.ndarray, np.ndarray]]]:
+    """One flat box sole per foot from its sole spheres (segment frame, metres): the plane
+    through the spheres' lowest points sets the sole's tilt, the spheres' spread plus
+    their radius its length and width, and its bottom face lies on that plane. A foot on
+    point contacts skated and spun on a single sphere (decision 015)."""
+    out = {}
+    for seg, spheres in contacts.items():
+        c = np.array([p for _, p, _ in spheres])
+        r = float(np.mean([rad for _, _, rad in spheres]))
+        bottom = c - [0.0, 0.0, r]
+        a, b, z0 = np.linalg.lstsq(np.c_[bottom[:, :2], np.ones(len(c))], bottom[:, 2], rcond=None)[
+            0
+        ]
+        n = np.array([-a, -b, 1.0]) / np.linalg.norm([-a, -b, 1.0])  # sole normal (up)
+        axis = np.cross([0.0, 0.0, 1.0], n)
+        ang = np.arcsin(min(1.0, np.linalg.norm(axis)))
+        q = np.r_[np.cos(ang / 2), np.sin(ang / 2) * axis / max(np.linalg.norm(axis), 1e-12)]
+        xy = c[:, :2].mean(0)
+        centre_bottom = np.r_[xy, a * xy[0] + b * xy[1] + z0]
+        half = np.r_[(np.ptp(c[:, :2], axis=0) / 2 + r), thickness / 2]
+        out[seg] = [(f"{seg}_sole", centre_bottom + n * thickness / 2, half, q)]
+    return out
+
+
 def build_sim_model(
     segments: list[BodySegment], ceilings: dict[str, float], contacts: dict, timestep: float,
-    name: str = "sim", floor_slope: float = 0.0,
+    name: str = "sim", floor_slope: float = 0.0, sole: str = "spheres",
 ) -> mujoco.MjModel:  # fmt: skip
+    """sole: "spheres" (four per foot) or "box" (one flat sole per foot, `sole_boxes`)."""
+    boxes = sole_boxes(contacts) if sole == "box" else None
     return mujoco.MjModel.from_xml_string(
         to_mjcf(
             segments,
             name,
             floor=True,
-            contacts=contacts,
+            contacts=None if boxes else contacts,
             actuators=ceilings,
             timestep=timestep,
             floor_slope=floor_slope,
+            soles=boxes,
         )  # fmt: skip
     )
 

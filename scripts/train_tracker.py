@@ -54,11 +54,15 @@ CONFIGS = {
 
 
 def load_clip(spec: str) -> Clip:
-    kind, ident = spec.split(":")
+    """`bath:39`, `driveline:1031_2`; optional fields pick the sole and its contact
+    dimension, e.g. `bath:39:box:4` (defaults: spheres, 3)."""
+    kind, ident, *rest = spec.split(":")
+    sole = rest[0] if rest else "spheres"
+    condim = int(rest[1]) if len(rest) > 1 else 3
     if kind == "bath":
-        return bath_clip(int(ident))
+        return bath_clip(int(ident), sole, condim)
     if kind == "driveline":
-        return driveline_clip(ident)
+        return driveline_clip(ident, sole, condim)
     raise ValueError(f"unknown clip kind {kind!r}")
 
 
