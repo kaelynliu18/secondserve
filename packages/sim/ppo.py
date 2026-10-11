@@ -1,7 +1,10 @@
 """Minimal PPO (Schulman et al. 2017) for the tracking environment, CleanRL-style.
 
-Gaussian policy with a state-independent log std, separate value network, GAE, clipped
-surrogate, running observation normalisation. Environments step in worker processes
+Gaussian policy with a tanh-bounded mean and a fixed exploration std that decays on a
+schedule (as in DeepMimic), separate value network, GAE, clipped surrogate, running
+observation normalisation. A learned std drifted upward in the first long run (0.37 to
+0.68 by 25M steps): with actions clipped in the environment, extra noise cost nothing
+(decision 014). Environments step in worker processes
 (`VecEnv`), or in-process when n_workers = 0 (tests, tiny runs).
 """
 
@@ -30,9 +33,11 @@ class PPOConfig:
     clip: float = 0.2
     value_coef: float = 0.5
     max_grad_norm: float = 1.0
-    init_log_std: float = -1.0
+    init_log_std: float = -1.0  # exploration std exp(-1) = 0.37 at the start
+    final_log_std: float = -2.0  # decays linearly to exp(-2) = 0.14 by the end
     hidden: tuple[int, ...] = (512, 256)
-    helper_anneal_frac: float = 0.5  # helper scale goes 1 -> 0 over this fraction of steps
+    helper_anneal_frac: float = 0.5  # fastest the helper may go 1 -> 0 (fraction of steps)
+    helper_max_fall_rate: float = 0.5  # lower the helper only while fewer episodes fall
     seed: int = 0
 
 
@@ -72,15 +77,19 @@ class ActorCritic(nn.Module):
         super().__init__()
         self.pi = _mlp(obs_dim, cfg.hidden, act_dim, 0.01)
         self.v = _mlp(obs_dim, cfg.hidden, 1, 1.0)
-        self.log_std = nn.Parameter(torch.full((act_dim,), cfg.init_log_std))
+        # Fixed, scheduled exploration noise (a buffer, not a parameter).
+        self.register_buffer("log_std", torch.full((act_dim,), cfg.init_log_std))
+
+    def mean(self, obs: torch.Tensor) -> torch.Tensor:
+        return torch.tanh(self.pi(obs))
 
     def dist(self, obs: torch.Tensor) -> torch.distributions.Normal:
-        return torch.distributions.Normal(self.pi(obs), self.log_std.exp())
+        return torch.distributions.Normal(self.mean(obs), self.log_std.exp())
 
     def act(self, obs: np.ndarray, deterministic: bool = False) -> np.ndarray:
         with torch.no_grad():
             o = torch.as_tensor(obs)
-            a = self.pi(o) if deterministic else self.dist(o).sample()
+            a = self.mean(o) if deterministic else self.dist(o).sample()
         return a.numpy()
 
 
@@ -186,10 +195,17 @@ def train(
     T, N = cfg.rollout_steps, cfg.n_envs
     n_updates = max(1, cfg.total_steps // (T * N))
     ep_ret, ep_len = np.zeros(N), np.zeros(N)
+    helper, fall_rate = 1.0, 1.0
+    helper_step = 1.0 / max(1.0, cfg.helper_anneal_frac * n_updates)
     for update in range(n_updates):
-        steps_done = update * T * N
-        helper = max(0.0, 1.0 - steps_done / (cfg.helper_anneal_frac * cfg.total_steps))
+        frac = update / max(1, n_updates - 1)
+        net.log_std.fill_(cfg.init_log_std + frac * (cfg.final_log_std - cfg.init_log_std))
+        # Performance-gated curriculum: the helper only goes down while most episodes reach
+        # the clip end, and never faster than the linear schedule.
+        if update > 0 and fall_rate <= cfg.helper_max_fall_rate:
+            helper = max(0.0, helper - helper_step)
         venv.set_helper(helper)
+        n_fell = 0
         buf_o = np.zeros((T, N, obs_dim), np.float32)
         buf_a = np.zeros((T, N, act_dim), np.float32)
         buf_lp, buf_r, buf_d, buf_v = (np.zeros((T, N), np.float32) for _ in range(4))
@@ -216,11 +232,14 @@ def train(
                         with torch.no_grad():
                             fo = torch.as_tensor(norm(info["final_obs"][None]))
                             boot[t, i] = cfg.gamma * float(net.v(fo))
+                    n_fell += int(not info.get("truncated", False))
                     finished_ret.append(ep_ret[i])
                     finished_len.append(ep_len[i])
                     ep_ret[i], ep_len[i] = 0, 0
             obs_raw = nxt
             norm.update(nxt)
+        if finished_len:
+            fall_rate = n_fell / len(finished_len)
         with torch.no_grad():
             last_v = net.v(torch.as_tensor(norm(obs_raw))).squeeze(-1).numpy()
         adv = np.zeros((T, N), np.float32)
@@ -256,7 +275,8 @@ def train(
             "update": update + 1, "steps": (update + 1) * T * N, "helper": round(helper, 3),
             "ep_return": float(np.mean(finished_ret)) if finished_ret else float("nan"),
             "ep_len": float(np.mean(finished_len)) if finished_len else float("nan"),
-            "reward": float(buf_r.mean()), "log_std": float(net.log_std.detach().mean()),
+            "reward": float(buf_r.mean()), "log_std": float(net.log_std.mean()),
+            "fall_rate": float(fall_rate),
         }  # fmt: skip
         if evaluate and ((update + 1) % eval_every == 0 or update == n_updates - 1):
             stats.update(evaluate(net, norm, update + 1))

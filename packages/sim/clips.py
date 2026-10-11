@@ -9,6 +9,7 @@ import numpy as np
 
 from secondserve.athlete.build import bath_defaults, fit_bath_body, fit_driveline_body
 from secondserve.datasets import bath, driveline
+from secondserve.sim.inverse_dynamics import lowpass
 from secondserve.sim.tracking import (
     Reference,
     build_sim_model,
@@ -17,6 +18,10 @@ from secondserve.sim.tracking import (
 )
 
 TRACK_CUTOFF_HZ = 40.0  # decision 013
+# With one marker per foot, Bath foot pitch is inferred and flips quickly when the foot
+# rolls onto the toes: the raw reference had the back ankle at 48 rad/s, which blew up the
+# simulation at push-off. Ankle angles are low-passed harder (decision 014).
+BATH_ANKLE_CUTOFF_HZ = 12.0
 # 1/900 s reproduces the Bath serve as well as 1/1800 (full-help computed torque: joint
 # error 0.064 vs 0.051 deg, racket speed at contact equal to 0.01 m/s) at half the cost.
 SIM_TIMESTEP = 1 / 900
@@ -64,6 +69,8 @@ def bath_clip(trial_id: int) -> Clip:
     s = bath.load_trial(trial_id)
     _, mass = bath_defaults(s.markers)
     body, _ = fit_bath_body(s.markers, s.rate_hz, mass, TRACK_CUTOFF_HZ)
+    ankle = [body.model.joint(f"{side}_ankle_{a}").qposadr[0] for side in "rl" for a in "xyz"]
+    body.qpos[:, ankle] = lowpass(body.qpos[:, ankle], s.rate_hz, BATH_ANKLE_CUTOFF_HZ)
     ref = Reference.from_qpos(body.model, body.qpos, s.rate_hz)
     ceilings = _apply_floors(torque_ceilings_from_reference(body.model, ref), mass)
     contacts = foot_contacts(body.model, body.qpos, body.segments)

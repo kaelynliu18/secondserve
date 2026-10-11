@@ -56,3 +56,20 @@ The budget needed is not known; single-clip trackers of this kind typically need
 of millions of samples. Next: a 100M-step run on a many-core cloud VM
 (`docs/cloud_training.md`), with evaluation every 10 updates to show whether joint error
 falls once survival is reached.
+
+## First long run stopped at 25M steps (user approved), and the fixes
+
+Run archived as `runs/bath_39_full_v1_stdrift` (not in git). Helper annealed on a fixed
+clock (1 to 0.5 by 25M). Exploration std, a learned parameter, rose from 0.37 to 0.68;
+training episodes peaked at about 75 control steps near 10M and fell to about 47-52 by
+25M; the no-helper test got worse (joint error 22 to 35 deg). With actions clipped to
++-1 in the environment and 0.5 rad per unit, extra noise cost the policy nothing and
+swamped the learning signal (most likely cause; the std growth itself is measured).
+
+Fixes:
+1. Exploration std is fixed and decays on a schedule (0.37 to 0.14), as in DeepMimic,
+   instead of being learned.
+2. The policy mean is tanh-bounded, so outputs stay inside the action clip.
+3. Action scale 0.5 to 0.25 rad per unit.
+4. The helper goes down only while fewer than half of training episodes fall, and never
+   faster than the linear schedule (performance-gated curriculum).

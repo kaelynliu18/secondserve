@@ -3,7 +3,10 @@
 Joint centres are functional (`kinematics/functional.py`): SCoRE between neighbouring
 rigid clusters, and a sphere fit for each ankle (one marker per foot swings around it).
 Anatomical axes are set once at a reference frame (the ready stance, frame 0) and then
-carried rigidly by each cluster, so every segment's frame moves with its own markers.
+carried rigidly by each cluster, so every segment's frame moves with its own markers. Limb
+flexion axes (knees, elbows, right wrist) are functional: the dominant axis of each
+joint's relative rotation over the clip. Taking the knee axis from the pelvis was wrong for
+a turned-out back leg and produced an impossible 60 degree ankle twist (decision 014).
 
 This player is right-handed (M1 tests), so the hitting side maps to the model's right
 (`r_`) and the tossing side to the left (`l_`). The racket hangs from the right hand by a
@@ -25,7 +28,12 @@ from scipy.spatial.transform import Rotation
 from secondserve.athlete.mjcf import BodySegment
 from secondserve.athlete.segments import SegmentPoses, frame_from_x_y, frame_from_z_y
 from secondserve.datasets import bath
-from secondserve.kinematics.functional import cluster_poses, score_centre, sphere_centre
+from secondserve.kinematics.functional import (
+    cluster_poses,
+    functional_axis,
+    score_centre,
+    sphere_centre,
+)
 
 MARKER_NAMES = [f"b{i:02d}" for i in range(bath.N_MARKERS)]
 REF_FRAME = 0
@@ -156,11 +164,25 @@ def bath_kinematics(markers: np.ndarray, rate_hz: float = bath.RATE_HZ) -> BathB
     ]
     thorax_ref = frame_from_z_y((neck - thoracic)[k : k + 1], (l_sh - r_sh)[k : k + 1])[0]
     y_trunk, y_pelvis = thorax_ref[:, 1], pelvis_ref[:, 1]
+
+    def hinge_y(a: str, b: str, name: str, toward: np.ndarray) -> np.ndarray:
+        # Functional flexion axis (decision 014): the dominant axis of b's rotation
+        # relative to a, signed to point to the subject's left like `toward`.
+        axis, frac = functional_axis(P[a][0], P[b][0], k)
+        rms[f"{name}_axis_frac"] = 1.0 - frac  # share of rotation off the axis
+        w = P[a][0][k] @ axis
+        return w if w @ toward >= 0 else -w
+
+    knee_r = hinge_y("hit_thigh", "hit_shank", "r_knee", y_pelvis)
+    knee_l = hinge_y("free_thigh", "free_shank", "l_knee", y_pelvis)
+    elbow_r = hinge_y("hit_upper_arm", "hit_forearm", "r_elbow", y_trunk)
+    elbow_l = hinge_y("free_upper_arm", "free_forearm_hand", "l_elbow", y_trunk)
+    wrist_r = hinge_y("hit_forearm", "hit_hand", "r_wrist", y_trunk)
     ref_rot = {"pelvis": pelvis_ref, "thorax": thorax_ref}
-    for seg, yh in (("head", y_trunk), ("r_upper_arm", y_trunk), ("r_forearm", y_trunk),
-                    ("r_hand", y_trunk), ("l_upper_arm", y_trunk), ("l_forearm", y_trunk),
-                    ("r_thigh", y_pelvis), ("r_shank", y_pelvis), ("l_thigh", y_pelvis),
-                    ("l_shank", y_pelvis)):  # fmt: skip
+    for seg, yh in (("head", y_trunk), ("r_upper_arm", elbow_r), ("r_forearm", elbow_r),
+                    ("r_hand", wrist_r), ("l_upper_arm", elbow_l), ("l_forearm", elbow_l),
+                    ("r_thigh", knee_r), ("r_shank", knee_r), ("l_thigh", knee_l),
+                    ("l_shank", knee_l)):  # fmt: skip
         z = (end[seg] - origin[seg])[k] if seg == "head" else (origin[seg] - end[seg])[k]
         ref_rot[seg] = frame_from_z_y(z[None], yh[None])[0]
     rot = {}

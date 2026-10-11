@@ -4,23 +4,23 @@ from __future__ import annotations
 
 import numpy as np
 
-from secondserve.sim.env import TrackingEnv
+from secondserve.sim.env import EnvConfig, TrackingEnv
 from secondserve.sim.ppo import PPOConfig, RunningNorm, train
 from secondserve.sim.tracking import Reference, build_sim_model, dof_names, foot_contacts
 from tests.test_body_model import _toy_segments
 from tests.test_tracking import _kin_model, _smooth_motion
 
 
-def _env(seed: int = 0) -> TrackingEnv:
+def _env(seed: int = 0, config: EnvConfig | None = None, ceiling: float = 200.0) -> TrackingEnv:
     kin = _kin_model()
     q = _smooth_motion(kin, T=60)
     q[:, 2] = 0.95  # standing height for the toy body (legs ~0.85 m, soles below)
     ref = Reference.from_qpos(kin, q, 120.0)
     segs = _toy_segments()
-    ceil = {n: 200.0 for n in dof_names(kin) if not n.startswith("root_")}
+    ceil = {n: ceiling for n in dof_names(kin) if not n.startswith("root_")}
     sim = build_sim_model(segs, ceil, foot_contacts(kin, q, segs), timestep=1 / 1200)
     ends = {"l_hand": ("l_hand", np.array([0, 0, -0.3])), "r_foot": ("r_foot", np.zeros(3))}
-    return TrackingEnv(sim, ref, ends, seed=seed)
+    return TrackingEnv(sim, ref, ends, config=config, seed=seed)
 
 
 def test_env_shapes_and_deterministic_reset() -> None:
@@ -85,20 +85,26 @@ def test_every_joint_dof_has_a_motor() -> None:
     assert sorted(env.act_dof.tolist()) == env.joint_dofs.tolist()
 
 
-def test_full_helper_holds_the_pelvis_on_its_reference() -> None:
-    # The helper guarantees the pelvis, not the limbs: limbs under zero action are plain PD
-    # with no feed-forward, which is what the policy adds.
-    env = _env()
+def test_uncapped_full_helper_holds_the_pelvis_exactly() -> None:
+    # Computed torque with its root part applied and torque ceilings that do not bind:
+    # the pelvis follows the reference.
+    env = _env(config=EnvConfig(helper_force_cap_bw=1e3, helper_torque_cap_bw_m=1e3), ceiling=1e4)
     env.reset(start_frame=0)
     env.helper_scale = 1.0
-    # The toy's uniform 4.4 kg limbs swing hard and push the pelvis; the soft helper
-    # (10 rad/s) holds it within centimetres (the real Bath serve: 7 mm).
-    for _ in range(10):
+    for _ in range(20):
         _, _, _, info = env.step(np.zeros(env.n_act))
         q_r, _ = env._ref_state(env.time)
         assert not info.get("unstable")
-        assert np.linalg.norm(env.d.qpos[:3] - q_r[:3]) < 0.15
-    assert info["helper_bw"] > 0.5  # it is carrying the body weight
+        assert np.linalg.norm(env.d.qpos[:3] - q_r[:3]) < 0.01
+
+
+def test_helper_respects_its_cap() -> None:
+    env = _env()  # the toy's hard swinging needs more than the 3 BW default cap
+    env.reset(start_frame=0)
+    env.helper_scale = 1.0
+    for _ in range(5):
+        _, _, _, info = env.step(np.zeros(env.n_act))
+        assert info["helper_bw"] <= env.cfg.helper_force_cap_bw + 1e-9
 
 
 def test_unstable_step_ends_the_episode() -> None:

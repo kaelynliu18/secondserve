@@ -65,3 +65,11 @@ def test_sphere_centre_known_answer() -> None:
     c, r, rms = sphere_centre(RA, tA, marker)
     assert np.allclose(c, cA, atol=1e-6)
     assert np.isclose(r, np.linalg.norm(marker_in_B - cB), atol=1e-6) and rms < 1e-6
+
+
+def test_functional_axis_recovers_hinge_axis() -> None:
+    from secondserve.kinematics.functional import functional_axis
+
+    RA, _, RB, _, _, _, _ = _two_segment_motion(hinge=True)
+    axis, frac = functional_axis(RA, RB)
+    assert abs(abs(axis @ np.array([0, 1.0, 0])) - 1) < 1e-6 and frac > 0.999

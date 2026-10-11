@@ -4,11 +4,9 @@ DeepMimic-style (Peng et al. 2018) on our body:
 - Action: PD-target offsets (tangent space) added to the next reference pose for every
   joint dof. Joint torque is
   PD to the target, clipped at each dof's ceiling, so torque = activation x ceiling.
-  A pelvis "helper" (residual force control, Yuan and Kitani 2020) is automatic, not a
-  policy output: a soft PD toward the reference pelvis pose plus gravity compensation,
-  scaled by `helper_scale`, which is annealed to zero during training; the twin is
-  evaluated with it at zero (design section 7.1). A helper the policy had to learn to use
-  gave almost no support early on (decision 014).
+  A pelvis "helper" (residual force control, Yuan and Kitani 2020) is automatic: the
+  root part of the computed torque, capped, scaled by `helper_scale`, which the training
+  curriculum lowers to zero; the twin is evaluated with it at zero (design section 7.1).
 - Observation: pelvis height, gravity direction and velocities in the pelvis frame,
   joint positions and velocities, clip phase, and the tangent-space error to the next
   reference pose.
@@ -35,9 +33,10 @@ G = 9.81
 @dataclass
 class EnvConfig:
     control_hz: float = 90.0
-    action_scale: float = 0.5  # rad of PD-target offset per unit action
-    pd_bandwidth: float = 40.0  # rad/s; Kp = I w^2, Kd = 2 I w per dof (critically damped)
-    helper_bandwidth: float = 10.0  # rad/s, pelvis PD of the automatic helper
+    ct_bandwidth: float = 2 * np.pi * 8  # rad/s, computed-torque feedback (Kp = w^2, Kd = 2w)
+    residual_frac: float = 0.3  # policy residual torque at |action| = 1, fraction of ceiling
+    helper_force_cap_bw: float = 3.0  # cap on the helper force, body weights
+    helper_torque_cap_bw_m: float = 1.0  # cap on the helper torque, body weight x metres
     term_dist: float = 0.5
     weights: dict[str, float] = field(
         default_factory=lambda: {"pose": 0.5, "vel": 0.05, "end": 0.25, "com": 0.2}
@@ -62,32 +61,12 @@ class TrackingEnv:
         self.joint_dofs = np.where(~self.root)[0]
         self.act_dof = np.array([names.index(model.actuator(i).name) for i in range(model.nu)])
         self.ceiling = np.array([np.abs(model.actuator_gear[i, :3]).max() for i in range(model.nu)])
-        # Gains scaled by each dof's effective inertia (mass-matrix diagonal at the first
-        # reference pose), so light distal segments (hand, racket) get the same bandwidth
-        # as the trunk. Gains proportional to torque ceilings were unstable on them at this
-        # timestep.
-        tmp = mujoco.MjData(model)
-        tmp.qpos[:] = ref.qpos[0]
-        mujoco.mj_forward(model, tmp)
-        full = np.zeros((model.nv, model.nv))
-        mujoco.mj_fullM(model, tmp, full)
-        inertia = np.diag(full)[self.act_dof]
-        w = self.cfg.pd_bandwidth
-        self.kp, self.kd = inertia * w**2, 2 * inertia * w
-        # Damping is integrated implicitly (joint damping + implicitfast): explicit damping
-        # went unstable once the helper lifted the feet and the floating base made distal
-        # joints far lighter than their mass-matrix diagonal. The explicit part
-        # (Kp e + Kd v_ref) is clipped at the ceiling; the implicit -Kd qdot part is not,
-        # but it only dissipates energy (decision 014).
-        model.opt.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
-        model.dof_damping[self.act_dof] = self.kd
         self.substeps = max(1, round(1.0 / (self.cfg.control_hz * model.opt.timestep)))
         self.ctrl_dt = self.substeps * model.opt.timestep
         self.end_points = end_points
         self.mass = float(model.body_subtreemass[model.body("pelvis").id])
         self.helper_scale = 1.0
         self.n_act = len(self.joint_dofs)
-        self.root_inertia = np.diag(full)[3:6]
         self.time = 0.0
         self._ref_d = mujoco.MjData(model)
         self.obs_dim = len(self._observe())
@@ -117,19 +96,13 @@ class TrackingEnv:
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, dict]:
         a = np.clip(action, -1.0, 1.0)
+        residual = self.cfg.residual_frac * self.ceiling * a
         t_next = self.time + self.ctrl_dt
-        q_tgt, v_tgt = self._ref_state(t_next)
-        offset = np.zeros(self.m.nv)
-        offset[self.joint_dofs] = self.cfg.action_scale * a
-        q_ref_next = q_tgt.copy()
-        mujoco.mj_integratePos(self.m, q_tgt, offset, 1.0)
-        err = np.zeros(self.m.nv)
         bad_before = self._bad_count()
-        for _ in range(self.substeps):
-            helper = self._helper(q_ref_next, v_tgt)
-            mujoco.mj_differentiatePos(self.m, err, 1.0, self.d.qpos, q_tgt)
-            tau = self.kp * err[self.act_dof] + self.kd * v_tgt[self.act_dof]
-            self.d.ctrl[:] = np.clip(tau / self.ceiling, -1.0, 1.0)
+        for k in range(self.substeps):
+            tau = self._computed_torque(self.time + k * self.m.opt.timestep)
+            self.d.ctrl[:] = np.clip((tau[self.act_dof] + residual) / self.ceiling, -1.0, 1.0)
+            helper = self._cap_helper(self.helper_scale * tau[self.root])
             self.d.qfrc_applied[:] = 0.0
             self.d.qfrc_applied[self.root] = helper
             mujoco.mj_step(self.m, self.d)
@@ -147,6 +120,7 @@ class TrackingEnv:
                     "truncated": False,
                     "unstable": True,
                     "pose_err": float("nan"),
+                    "helper_bw": float("nan"),
                 },
             )
         reward, info = self._reward()
@@ -162,17 +136,38 @@ class TrackingEnv:
         )
 
     # -- reward and observation -----------------------------------------------------------
-    def _helper(self, q_ref: np.ndarray, v_ref: np.ndarray) -> np.ndarray:
-        """Pelvis generalised force (world-frame force, body-frame torque), scaled."""
-        if self.helper_scale == 0.0:
-            return np.zeros(6)
+    def _computed_torque(self, t: float) -> np.ndarray:
+        """Generalised force (nv,) that gives the reference acceleration plus PD feedback at
+        the current state, from rigid-body inverse dynamics without contact. Joint part:
+        feed-forward for the motors; root part: the force the helper may supply. The ground
+        acts only in the forward simulation: inverse dynamics with soft contact produced
+        large contact forces whenever the desired motion pressed a foot into the floor and
+        blew up both the serve and a toy test (decision 014)."""
+        q_r, v_r, a_r = self.ref.at(self.m, t)
         e = np.zeros(self.m.nv)
-        mujoco.mj_differentiatePos(self.m, e, 1.0, self.d.qpos, q_ref)
-        w = self.cfg.helper_bandwidth
-        dv = v_ref[:6] - self.d.qvel[:6]
-        force = self.mass * (w**2 * e[:3] + 2 * w * dv[:3] + np.array([0.0, 0.0, G]))
-        torque = self.root_inertia * (w**2 * e[3:6] + 2 * w * dv[3:6])
-        return self.helper_scale * np.r_[force, torque]
+        mujoco.mj_differentiatePos(self.m, e, 1.0, self.d.qpos, q_r)
+        w = self.cfg.ct_bandwidth
+        saved = self.d.qacc.copy()
+        flags = self.m.opt.disableflags
+        self.m.opt.disableflags = flags | mujoco.mjtDisableBit.mjDSBL_CONTACT
+        try:
+            self.d.qacc[:] = a_r + w * w * e + 2 * w * (v_r - self.d.qvel)
+            mujoco.mj_inverse(self.m, self.d)
+            tau = self.d.qfrc_inverse.copy()
+        finally:
+            self.m.opt.disableflags = flags
+            self.d.qacc[:] = saved
+        return tau
+
+    def _cap_helper(self, h: np.ndarray) -> np.ndarray:
+        """Cap the helper's force and torque; an uncapped helper chasing reference artefacts
+        reached 200,000 N and blew up the simulation (decision 014)."""
+        if not h.any():
+            return h
+        w = self.mass * G
+        f, t = np.linalg.norm(h[:3]), np.linalg.norm(h[3:])
+        cf, ct = self.cfg.helper_force_cap_bw * w, self.cfg.helper_torque_cap_bw_m * w
+        return np.r_[h[:3] * min(1.0, cf / max(f, 1e-9)), h[3:] * min(1.0, ct / max(t, 1e-9))]
 
     def _reward(self) -> tuple[float, dict]:
         q_r, v_r = self._ref_state(self.time)

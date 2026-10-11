@@ -93,3 +93,21 @@ def sphere_centre(
     r = float(np.sqrt(sol[3] + c @ c))
     resid = np.linalg.norm(local - c, axis=1) - r
     return c, r, float(np.sqrt(np.mean(resid**2)))
+
+
+def functional_axis(RA: np.ndarray, RB: np.ndarray, ref_frame: int = 0) -> tuple[np.ndarray, float]:
+    """Dominant rotation axis of segment B relative to segment A (a hinge's axis).
+
+    RA, RB: (T, 3, 3) segment orientations (local -> world). For a hinge, rel_t = RA^T RB
+    = Rot(axis_A, theta_t) rel_0, so rel_t rel_0^T is a rotation about the axis expressed
+    in A's frame; the axis is the principal direction of those rotation vectors.
+    Returns (unit axis in A's local frame, fraction of rotation variance along it).
+    """
+    from scipy.spatial.transform import Rotation
+
+    rel = np.einsum("tji,tjk->tik", RA, RB)
+    delta = np.einsum("tij,kj->tik", rel, rel[ref_frame])
+    w = Rotation.from_matrix(delta).as_rotvec()
+    _, s, Vt = np.linalg.svd(w, full_matrices=False)
+    axis = Vt[0]
+    return axis / np.linalg.norm(axis), float(s[0] ** 2 / np.sum(s**2))
