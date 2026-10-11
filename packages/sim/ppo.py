@@ -44,6 +44,7 @@ class PPOConfig:
     hidden: tuple[int, ...] = (512, 256)
     helper_anneal_frac: float = 0.5  # fastest the helper may go 1 -> 0 (fraction of steps)
     helper_max_fall_rate: float = 0.5  # lower the helper only while fewer episodes fall
+    helper_start: float = 1.0  # helper level at the start of training (0: never any help)
     seed: int = 0
 
 
@@ -201,7 +202,7 @@ def train(
     T, N = cfg.rollout_steps, cfg.n_envs
     n_updates = max(1, cfg.total_steps // (T * N))
     ep_ret, ep_len = np.zeros(N), np.zeros(N)
-    helper, fall_rate = 1.0, 1.0
+    helper, fall_rate = cfg.helper_start, 1.0
     helper_step = 1.0 / max(1.0, cfg.helper_anneal_frac * n_updates)
     for update in range(n_updates):
         frac = update / max(1, n_updates - 1)

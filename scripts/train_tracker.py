@@ -126,6 +126,7 @@ def main() -> None:
     parser.add_argument("--env", nargs="*", default=[], metavar="KEY=VALUE",
                         help="EnvConfig overrides, e.g. stance_kappa=1")  # fmt: skip
     parser.add_argument("--tag", default="", help="suffix for the run directory")
+    parser.add_argument("--helper-start", type=float, default=None, help="initial helper level")
     args = parser.parse_args()
     cfg = CONFIGS[args.config]
     if args.workers is not None:
@@ -133,6 +134,8 @@ def main() -> None:
     if args.steps is not None:
         cfg.total_steps = args.steps
     cfg.seed = args.seed
+    if args.helper_start is not None:
+        cfg.helper_start = args.helper_start
     suffix = ("" if args.seed == 0 else f"_seed{args.seed}") + (
         "_gs" if args.ground_support else ""
     )
