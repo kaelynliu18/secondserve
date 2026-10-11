@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import functools
 import json
+import platform
 import time
 
 import numpy as np
@@ -102,16 +103,26 @@ def main() -> None:
     parser.add_argument("--config", choices=list(CONFIGS), default="tiny")
     parser.add_argument("--workers", type=int, default=None, help="override worker processes")
     parser.add_argument("--steps", type=int, default=None, help="override total steps")
+    parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
     cfg = CONFIGS[args.config]
     if args.workers is not None:
         cfg.n_workers = args.workers
     if args.steps is not None:
         cfg.total_steps = args.steps
-    run_dir = REPO_ROOT / "runs" / f"{args.clip.replace(':', '_')}_{args.config}"
+    cfg.seed = args.seed
+    suffix = "" if args.seed == 0 else f"_seed{args.seed}"
+    run_dir = REPO_ROOT / "runs" / f"{args.clip.replace(':', '_')}_{args.config}{suffix}"
     run_dir.mkdir(parents=True, exist_ok=True)
     clip = load_clip(args.clip)
     eval_env = TrackingEnv(clip.sim, clip.ref, clip.end_points, seed=10_000)
+    from secondserve.results import git_state
+
+    commit, dirty = git_state()
+    meta = {"clip": args.clip, "config": args.config, "seed": args.seed, "commit": commit,
+            "dirty": dirty, "machine": platform.machine(), "platform": platform.platform(),
+            "processor": platform.processor()}  # fmt: skip
+    (run_dir / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
     log_f = (run_dir / "log.jsonl").open("w")
     t0 = time.time()
 
@@ -132,7 +143,7 @@ def main() -> None:
         checkpoint=lambda n, z, u: save(n, z, u, "checkpoint.pt"), checkpoint_every=50,
     )  # fmt: skip
     save(net, norm, -1)
-    final = evaluate(clip, eval_env, net, norm)
+    final = {**evaluate(clip, eval_env, net, norm), **meta}
     (run_dir / "eval.json").write_text(json.dumps(final, indent=2) + "\n")
     print("final eval (helper 0):", final)
 
