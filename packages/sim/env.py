@@ -218,6 +218,10 @@ class TrackingEnv:
         m, d = self.m, mujoco.MjData(self.m)
         contact = self._rec_contact or self._recorded_contact()
         taus = []
+        # The stance spring's damping sits in dof_damping (a control-law device, compensated by
+        # its +C v_ref term); inverse dynamics would bill it to the muscles, so remove it here.
+        damping = m.dof_damping.copy()
+        m.dof_damping[self._stiff] -= self._c
         for f in range(len(self.ref.qpos)):
             d.qpos[:], d.qvel[:], d.qacc[:] = self.ref.qpos[f], self.ref.qvel[f], self.ref.qacc[f]
             mujoco.mj_kinematics(m, d)
@@ -238,9 +242,12 @@ class TrackingEnv:
             m.opt.disableflags = flags
             saved, self.d = self.d, d  # _ground_support reads Jacobians from self.d
             try:
-                taus.append(self._ground_support(d.qfrc_inverse.copy(), touching, cap=False))
+                # capped at support_cap_bw like the control law: uncapped, a few noisy frames
+                # asked for over 10 BW and set 12-16 N m/kg knee ceilings
+                taus.append(self._ground_support(d.qfrc_inverse.copy(), touching))
             finally:
                 self.d = saved
+        m.dof_damping[:] = damping
         b, a = butter(2, min(10.0 / (self.ref.rate_hz / 2), 0.99))
         need = np.abs(filtfilt(b, a, np.array(taus), axis=0)).max(axis=0)[self.act_dof]
         want = self.cfg.own_need_margin * need
