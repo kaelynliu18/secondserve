@@ -293,3 +293,12 @@ def test_recorded_contact_follows_the_recording() -> None:
     flags = np.array(list(env._rec_contact.values()))
     assert flags[:, :35].any(axis=0).all()
     assert not flags[:, 45:].any()
+
+
+def test_own_need_raises_weak_motors_and_never_lowers() -> None:
+    weak = _env(ceiling=1.0, config=EnvConfig(ground_support=True, own_need_margin=1.5))
+    base = _env(ceiling=1.0, config=EnvConfig(ground_support=True))
+    assert (weak.ceiling >= base.ceiling - 1e-9).all()
+    assert (weak.ceiling > base.ceiling + 1e-6).any()  # 1 N m cannot carry the toy body
+    strong = _env(ceiling=1e6, config=EnvConfig(ground_support=True, own_need_margin=1.5))
+    assert np.allclose(strong.ceiling, 1e6)

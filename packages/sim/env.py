@@ -73,6 +73,12 @@ class EnvConfig:
     # `recorded_contact_tol` metres of the floor in the reference pose. Read from the player's
     # own recording, so a serve that leaves the ground before contact gets a take-off and one
     # that stays planted does not; no serve style is assumed.
+    # Strength that covers the player's own recording: raise any motor whose ceiling is below
+    # `own_need_margin` x the peak torque the recording needs with the feet carrying the body
+    # during recorded contact (inverse dynamics, torques low-passed at 10 Hz). 0 disables.
+    # The contact-free placeholder ignored body weight on the legs: the Bath serve's jump needs
+    # 3.2 N m/kg at the back knee against a 2.0 ceiling (2026-10-12). Design 6.2.
+    own_need_margin: float = 0.0
     support_follows_recording: bool = False
     recorded_contact_tol: float = 0.03
     fail_focus: float = 0.0
@@ -100,7 +106,8 @@ class TrackingEnv:
         self.cfg = config or EnvConfig()
         contact = self.cfg.elliptic_cone or self.cfg.impratio != 1.0
         legs = self.cfg.leg_floor_nm_per_kg > 0
-        if self.cfg.stance_kappa > 0 or contact or self.cfg.ankle_armature or legs:
+        own = self.cfg.own_need_margin > 0
+        if self.cfg.stance_kappa > 0 or contact or self.cfg.ankle_armature or legs or own:
             model = copy.deepcopy(model)  # damping or options change below; keep the caller's
         if self.cfg.elliptic_cone:
             model.opt.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
@@ -141,6 +148,8 @@ class TrackingEnv:
         self._floor = next((g for g in range(model.ngeom) if model.geom(g).name == "floor"), None)
         self._stiff, self._k, self._c = self._stance_gains(names)
         self._rec_contact = self._recorded_contact() if self.cfg.support_follows_recording else None
+        if self.cfg.own_need_margin > 0:
+            self._raise_to_own_need()
         self._damp0 = self.m.dof_damping[self._stiff] - self._c  # damping without the spring's
         self._leg = np.array([
             n[0] if n[:2] in ("r_", "l_") and any(k in n for k in self.cfg.stance_leg_keys)
@@ -200,6 +209,47 @@ class TrackingEnv:
                 if (d.geom_xpos[g] - p0) @ n - down < self.cfg.recorded_contact_tol:
                     out[int(m.geom_bodyid[g])][f] = True
         return out
+
+    def _raise_to_own_need(self) -> None:
+        """Raise actuator gears (the model is a private copy) so each ceiling covers
+        `own_need_margin` x the recording's peak need; stance stiffness is rescaled to match."""
+        from scipy.signal import butter, filtfilt
+
+        m, d = self.m, mujoco.MjData(self.m)
+        contact = self._rec_contact or self._recorded_contact()
+        taus = []
+        for f in range(len(self.ref.qpos)):
+            d.qpos[:], d.qvel[:], d.qacc[:] = self.ref.qpos[f], self.ref.qvel[f], self.ref.qacc[f]
+            mujoco.mj_kinematics(m, d)
+            mujoco.mj_comPos(m, d)
+            n = d.geom_xmat[self._floor].reshape(3, 3)[:, 2]
+            p0 = d.geom_xpos[self._floor]
+            touching = []
+            for g in self._soles:
+                c = d.geom_xpos[g] - m.geom_size[g][0] * n
+                if (
+                    contact[int(m.geom_bodyid[g])][f]
+                    and (c - p0) @ n < self.cfg.recorded_contact_tol
+                ):
+                    touching.append((c, int(m.geom_bodyid[g])))
+            flags = m.opt.disableflags
+            m.opt.disableflags = flags | mujoco.mjtDisableBit.mjDSBL_CONTACT
+            mujoco.mj_inverse(m, d)
+            m.opt.disableflags = flags
+            saved, self.d = self.d, d  # _ground_support reads Jacobians from self.d
+            try:
+                taus.append(self._ground_support(d.qfrc_inverse.copy(), touching, cap=False))
+            finally:
+                self.d = saved
+        b, a = butter(2, min(10.0 / (self.ref.rate_hz / 2), 0.99))
+        need = np.abs(filtfilt(b, a, np.array(taus), axis=0)).max(axis=0)[self.act_dof]
+        want = self.cfg.own_need_margin * need
+        scale = np.maximum(1.0, want / self.ceiling)
+        m.actuator_gear[:, :3] *= scale[:, None]
+        self.ceiling = self.ceiling * scale
+        if len(self._stiff):  # stiffness is kappa x ceiling: keep that ratio
+            m.dof_damping[self._stiff] -= self._c
+            self._stiff, self._k, self._c = self._stance_gains(dof_names(m))
 
     def _stiff_scale(self, bodies_touching: set[int]) -> np.ndarray | float:
         """Per stiff dof scale: `stance_leg_scale` on the hip and knee dofs of a leg whose foot
@@ -330,7 +380,7 @@ class TrackingEnv:
         return tau
 
     def _ground_support(
-        self, tau: np.ndarray, touching: list[tuple[np.ndarray, int]]
+        self, tau: np.ndarray, touching: list[tuple[np.ndarray, int]], cap: bool = True
     ) -> np.ndarray:
         """Let the feet carry the root load: choose contact forces f at the sole contact
         points in `touching` ((world point, body id) from the simulator), unilateral and inside a
@@ -367,9 +417,9 @@ class TrackingEnv:
         # Cap the total: once the body drifts, the root feedback can demand forces no foot
         # could make (226,000 N in one rollout), which turned into violent leg torques.
         total = np.linalg.norm(f.reshape(-1, 3).sum(0))
-        cap = self.cfg.support_cap_bw * self.mass * G
-        if total > cap:
-            f *= cap / total
+        limit = self.cfg.support_cap_bw * self.mass * G
+        if cap and total > limit:
+            f *= limit / total
         return tau - jac.T @ f
 
     def _cap_helper(self, h: np.ndarray, scale: float = 1.0) -> np.ndarray:
