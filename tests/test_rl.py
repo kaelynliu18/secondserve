@@ -273,3 +273,23 @@ def test_leg_floor_raises_only_weak_leg_motors() -> None:
         name, c = env.m.actuator(i).name, env.ceiling[i]
         leg = any(k in name for k in ("hip", "knee", "ankle"))
         assert np.isclose(c, max(50.0, 3.0 * mass)) if leg else np.isclose(c, 50.0), name
+
+
+def test_recorded_contact_follows_the_recording() -> None:
+    """Feet count as on the ground only while the recorded pose puts them there."""
+    kin = _kin_model()
+    q = _smooth_motion(kin, T=60)
+    q[:, 2] = 0.95
+    q[:, 7:] = q[0, 7:]  # standing still
+    q[40:, 2] = 1.20  # the recorded body leaves the ground for the last 20 frames
+    ref = Reference.from_qpos(kin, q, 120.0)
+    segs = _toy_segments()
+    ceil = {n: 200.0 for n in dof_names(kin) if not n.startswith("root_")}
+    sim = build_sim_model(segs, ceil, foot_contacts(kin, q[:40], segs), timestep=1 / 1200)
+    ends = {"r_foot": ("r_foot", np.zeros(3))}
+    env = TrackingEnv(
+        sim, ref, ends, EnvConfig(ground_support=True, support_follows_recording=True)
+    )
+    flags = np.array(list(env._rec_contact.values()))
+    assert flags[:, :35].any(axis=0).all()
+    assert not flags[:, 45:].any()

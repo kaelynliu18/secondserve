@@ -69,6 +69,12 @@ class EnvConfig:
     # the clip's ceilings. The serve's recorded leg drive needs about 2.5 N m/kg at the back
     # hip and knee, above the 2.0 placeholder floor (clips.CEILING_FLOOR_NM_PER_KG).
     leg_floor_nm_per_kg: float = 0.0
+    # Feet carry the body only while the recording has them on the ground: a sole point within
+    # `recorded_contact_tol` metres of the floor in the reference pose. Read from the player's
+    # own recording, so a serve that leaves the ground before contact gets a take-off and one
+    # that stays planted does not; no serve style is assumed.
+    support_follows_recording: bool = False
+    recorded_contact_tol: float = 0.03
     fail_focus: float = 0.0
     fail_lead: float = 0.3
     stance_leg_keys: tuple[str, ...] = ("hip", "knee")
@@ -134,6 +140,7 @@ class TrackingEnv:
         self._soles = {g for g in range(model.ngeom) if model.geom_group[g] == 2}
         self._floor = next((g for g in range(model.ngeom) if model.geom(g).name == "floor"), None)
         self._stiff, self._k, self._c = self._stance_gains(names)
+        self._rec_contact = self._recorded_contact() if self.cfg.support_follows_recording else None
         self._damp0 = self.m.dof_damping[self._stiff] - self._c  # damping without the spring's
         self._leg = np.array([
             n[0] if n[:2] in ("r_", "l_") and any(k in n for k in self.cfg.stance_leg_keys)
@@ -170,6 +177,29 @@ class TrackingEnv:
         c = 2 * np.sqrt(k * np.diag(full)[idx])
         self.m.dof_damping[idx] += c
         return idx, k, c
+
+    def _recorded_contact(self) -> dict[int, np.ndarray] | None:
+        """Per foot body id, (T,) bool over reference frames: True while any of its sole geoms
+        comes within `recorded_contact_tol` m of the floor plane in the recorded pose."""
+        if self._floor is None:
+            return None
+        m, d = self.m, mujoco.MjData(self.m)
+        feet = sorted({int(m.geom_bodyid[g]) for g in self._soles})
+        out = {b: np.zeros(len(self.ref.qpos), bool) for b in feet}
+        for f, q in enumerate(self.ref.qpos):
+            d.qpos[:] = q
+            mujoco.mj_kinematics(m, d)
+            n = d.geom_xmat[self._floor].reshape(3, 3)[:, 2]
+            p0 = d.geom_xpos[self._floor]
+            for g in self._soles:
+                down = (
+                    m.geom_size[g][0]
+                    if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_SPHERE
+                    else (m.geom_size[g][2])
+                )
+                if (d.geom_xpos[g] - p0) @ n - down < self.cfg.recorded_contact_tol:
+                    out[int(m.geom_bodyid[g])][f] = True
+        return out
 
     def _stiff_scale(self, bodies_touching: set[int]) -> np.ndarray | float:
         """Per stiff dof scale: `stance_leg_scale` on the hip and knee dofs of a leg whose foot
@@ -293,6 +323,9 @@ class TrackingEnv:
             s = self._stiff_scale({b for _, b in touching})
             tau[self._stiff] += s * (self._k * e[self._stiff] + self._c * v_r[self._stiff])
         if self.cfg.ground_support:
+            if self._rec_contact is not None:
+                f = min(int(round(t * self.ref.rate_hz)), len(self.ref.qpos) - 1)
+                touching = [(p, b) for p, b in touching if self._rec_contact[b][f]]
             tau = self._ground_support(tau, touching)
         return tau
 
