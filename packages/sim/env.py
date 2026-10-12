@@ -65,6 +65,10 @@ class EnvConfig:
     # `fail_lead` seconds before a recently recorded fall instead of at a uniform frame.
     # Adaptive, so no per-clip tuning (the serve stalled at the toss, the pitch at foot
     # plant; uniform starts rarely practised those moments).
+    # Experimental strength floor (N m per kg body mass) on hip, knee and ankle motors; 0 keeps
+    # the clip's ceilings. The serve's recorded leg drive needs about 2.5 N m/kg at the back
+    # hip and knee, above the 2.0 placeholder floor (clips.CEILING_FLOOR_NM_PER_KG).
+    leg_floor_nm_per_kg: float = 0.0
     fail_focus: float = 0.0
     fail_lead: float = 0.3
     stance_leg_keys: tuple[str, ...] = ("hip", "knee")
@@ -89,11 +93,21 @@ class TrackingEnv:
     ) -> None:  # fmt: skip
         self.cfg = config or EnvConfig()
         contact = self.cfg.elliptic_cone or self.cfg.impratio != 1.0
-        if self.cfg.stance_kappa > 0 or contact or self.cfg.ankle_armature:
+        legs = self.cfg.leg_floor_nm_per_kg > 0
+        if self.cfg.stance_kappa > 0 or contact or self.cfg.ankle_armature or legs:
             model = copy.deepcopy(model)  # damping or options change below; keep the caller's
         if self.cfg.elliptic_cone:
             model.opt.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
         model.opt.impratio = self.cfg.impratio
+        if legs:
+            mass = float(model.body_subtreemass[model.body("pelvis").id])
+            floor = self.cfg.leg_floor_nm_per_kg * mass
+            for i in range(model.nu):
+                if any(k in model.actuator(i).name for k in ("hip", "knee", "ankle")):
+                    g = model.actuator_gear[i, :3]
+                    peak = np.abs(g).max()
+                    if 0 < peak < floor:
+                        model.actuator_gear[i, :3] = g * (floor / peak)
         if self.cfg.ankle_armature:
             for j in range(model.njnt):
                 if "ankle" in model.joint(j).name:

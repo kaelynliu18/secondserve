@@ -264,3 +264,12 @@ def test_fail_focus_starts_practice_just_before_recorded_falls() -> None:
         plain.reset()
         starts.add(round(plain.time, 3))
     assert len(starts) > 5  # uniform starts when fail_focus is 0
+
+
+def test_leg_floor_raises_only_weak_leg_motors() -> None:
+    env = _env(ceiling=50.0, config=EnvConfig(leg_floor_nm_per_kg=3.0))
+    mass = float(env.m.body_subtreemass[env.m.body("pelvis").id])
+    for i in range(env.m.nu):
+        name, c = env.m.actuator(i).name, env.ceiling[i]
+        leg = any(k in name for k in ("hip", "knee", "ankle"))
+        assert np.isclose(c, max(50.0, 3.0 * mass)) if leg else np.isclose(c, 50.0), name
