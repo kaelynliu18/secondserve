@@ -1,0 +1,147 @@
+"""Track one public clip by direct optimisation (decision 016): no learned policy, no helper.
+
+Usage:
+    uv run python scripts/optimise_clip.py --clip bath:39 --gens 2 --start 0.70 --end 0.75
+    uv run python scripts/optimise_clip.py --clip bath:39 --env stance_kappa=16 ...
+
+Writes runs/optim/<clip>_<tag>/ (not in git): result.npz (t, qpos, joint_mse, pelvis_err),
+meta.json (settings, per-window costs, summary). Summary: share of the window completed,
+joint-angle error (deg) overall and by thirds, kinetic-chain timing (time of peak angular
+speed of pelvis, thorax, upper arm, forearm, hand on the hitting side, simulated vs recorded,
+within 0.3 s before contact to 0.1 s after) and racket-head (or ball-hand) speed at contact.
+A stick-figure clip goes to media/ with --gif.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))
+from train_tracker import load_clip, make_env, parse_env  # noqa: E402
+
+from secondserve.paths import MEDIA_DIR  # noqa: E402
+from secondserve.plots import animate_stick  # noqa: E402
+from secondserve.sim.optim import OptimConfig, optimise_clip  # noqa: E402
+
+CHAIN = ("pelvis", "thorax", "{s}_upper_arm", "{s}_forearm", "{s}_hand")
+
+
+def summarise(clip, env, res: dict, t_start: float, t_end: float) -> dict:
+    """Metrics of the stitched rollout against the recording (see module docstring)."""
+    m = env.m
+    t, qs = res["t"], res["qpos"]
+    err = np.degrees(np.sqrt(res["joint_mse"]))
+    thirds = np.array_split(err, 3)
+    tip = clip.racket_head or clip.end_points["ball"]
+    side = "l" if tip[0].startswith("l_") else "r"
+    chain = [c.format(s=side) for c in CHAIN]
+    tc = clip.contact_frame / clip.ref.rate_hz
+    d, rd = mujoco.MjData(m), mujoco.MjData(m)
+    sim_w, ref_w, sim_tip, ref_tip = [], [], [], []
+    for k, tk in enumerate(t):
+        q_r, v_r = env._ref_state(tk)
+        for data, q, v in ((d, qs[k], res["qvel"][k]), (rd, q_r, v_r)):
+            data.qpos[:], data.qvel[:] = q, v
+            mujoco.mj_forward(m, data)
+        w = np.zeros(6)
+        row_s, row_r = [], []
+        for b in chain:
+            mujoco.mj_objectVelocity(m, d, mujoco.mjtObj.mjOBJ_BODY, m.body(b).id, w, 0)
+            row_s.append(np.linalg.norm(w[:3]))
+            mujoco.mj_objectVelocity(m, rd, mujoco.mjtObj.mjOBJ_BODY, m.body(b).id, w, 0)
+            row_r.append(np.linalg.norm(w[:3]))
+        sim_w.append(row_s)
+        ref_w.append(row_r)
+        for data, out in ((d, sim_tip), (rd, ref_tip)):
+            out.append(data.body(tip[0]).xpos + data.body(tip[0]).xmat.reshape(3, 3) @ tip[1])
+    sim_w, ref_w = np.array(sim_w), np.array(ref_w)
+    near = (t >= tc - 0.3) & (t <= tc + 0.1)
+    chain_t = {}
+    if near.any():
+        tn = t[near]
+        for j, b in enumerate(chain):
+            chain_t[b] = {"sim_s": float(tn[np.argmax(sim_w[near, j])]),
+                          "ref_s": float(tn[np.argmax(ref_w[near, j])])}  # fmt: skip
+    speed = {}
+    if len(t) > 2 and t[0] < tc < t[-1]:
+        k = int(np.argmin(np.abs(t - tc)))
+        for name, p in (("sim", np.array(sim_tip)), ("ref", np.array(ref_tip))):
+            v = np.linalg.norm(np.diff(p, axis=0), axis=1) / np.diff(t)
+            speed[name] = float(v[max(k - 1, 0) : k + 1].max())
+    span = t_end - t_start
+    return {
+        "completed": float((t[-1] - t_start) / span) if len(t) else 0.0,
+        "fell": res["fell"],
+        "joint_error_deg": float(np.sqrt(np.mean(res["joint_mse"]))) * 180 / np.pi,
+        "joint_error_deg_by_third": [float(np.mean(x)) if len(x) else None for x in thirds],
+        "pelvis_error_m_mean": float(np.mean(res["pelvis_err"])),
+        "chain_peak_times": chain_t,
+        "tip_speed_at_contact_mps": speed,
+    }
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("--clip", required=True)
+    p.add_argument("--env", nargs="*", default=[])
+    p.add_argument("--start", type=float, default=0.0, help="fraction of the clip")
+    p.add_argument("--end", type=float, default=1.0, help="fraction of the clip")
+    p.add_argument("--window", type=float, default=0.3)
+    p.add_argument("--step", type=float, default=0.2)
+    p.add_argument("--knots", type=int, default=5)
+    p.add_argument("--pop", type=int, default=24)
+    p.add_argument("--gens", type=int, default=300)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--tag", default="")
+    p.add_argument("--gif", action="store_true")
+    a = p.parse_args()
+    env_kw = parse_env(a.env)
+    clip = load_clip(a.clip)
+    env = make_env(a.seed, a.clip, env_kw)
+    assert env.helper_scale == 0.0
+    T = clip.ref.duration
+    t_start, t_end = a.start * T, min(a.end * T, T - env.ctrl_dt)
+    cfg = OptimConfig(window_s=a.window, step_s=a.step, knots=a.knots, pop=a.pop, gens=a.gens,
+                      seed=a.seed)  # fmt: skip
+    out = Path("runs/optim") / (a.clip.replace(":", "_") + (f"_{a.tag}" if a.tag else ""))
+    out.mkdir(parents=True, exist_ok=True)
+    res = optimise_clip(env, cfg, t_start, t_end, log=lambda s: print(s, flush=True))
+    summary = summarise(clip, env, res, t_start, t_end)
+    print(json.dumps(summary, indent=2))
+    np.savez(out / "result.npz", t=res["t"], qpos=res["qpos"], joint_mse=res["joint_mse"],
+             pelvis_err=res["pelvis_err"])  # fmt: skip
+    windows = [{k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in w.items()}
+               for w in res["windows"]]  # fmt: skip
+    meta = {"clip": a.clip, "env": env_kw, "optim": asdict(cfg), "start": a.start, "end": a.end,
+            "summary": summary, "windows": windows}  # fmt: skip
+    (out / "meta.json").write_text(json.dumps(meta, indent=1, default=float))
+    if a.gif and len(res["t"]):
+        m, d, rd = env.m, mujoco.MjData(env.m), mujoco.MjData(env.m)
+        bodies = list(range(1, m.nbody))
+        links = [(bodies.index(m.body_parentid[b]), bodies.index(b)) for b in bodies
+                 if m.body_parentid[b] in bodies]  # fmt: skip
+        P, R = [], []
+        for tk, q in zip(res["t"], res["qpos"], strict=True):
+            d.qpos[:] = q
+            mujoco.mj_kinematics(m, d)
+            rd.qpos[:] = env._ref_state(tk)[0]
+            mujoco.mj_kinematics(m, rd)
+            P.append(d.xpos[bodies].copy())
+            R.append(rd.xpos[bodies].copy())
+        title = (f"{a.clip}: direct optimisation, no helper\n"
+                 f"{t_start:.2f}-{res['t'][-1]:.2f} s, joint error "
+                 f"{summary['joint_error_deg']:.1f} deg")  # fmt: skip
+        name = f"m3_optim_{a.clip.split(':')[0]}{('_' + a.tag) if a.tag else ''}.gif"
+        print(animate_stick(np.array(P), links, MEDIA_DIR / name, env.cfg.control_hz, title,
+                            step=1, markers=np.array(R)))  # fmt: skip
+
+
+if __name__ == "__main__":
+    main()
