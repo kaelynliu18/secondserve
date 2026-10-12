@@ -61,6 +61,12 @@ class EnvConfig:
     # 19% of the first 0.4 s; 0.02 cut that to 5% (probe, 2026-10-11). Same device as the
     # hands' armature (decision 014).
     ankle_armature: float = 0.0
+    # Practice near the hard parts: with this probability a training reset starts up to
+    # `fail_lead` seconds before a recently recorded fall instead of at a uniform frame.
+    # Adaptive, so no per-clip tuning (the serve stalled at the toss, the pitch at foot
+    # plant; uniform starts rarely practised those moments).
+    fail_focus: float = 0.0
+    fail_lead: float = 0.3
     stance_leg_keys: tuple[str, ...] = ("hip", "knee")
     # Contact friction: MuJoCo's default pyramidal cone with impratio 1 lets contacts slip
     # under load; the elliptic cone with a higher impratio grips harder (MuJoCo docs).
@@ -109,6 +115,7 @@ class TrackingEnv:
         self.helper_scale = 0.0
         self.n_act = len(self.joint_dofs)
         self.time = 0.0
+        self._fails: list[float] = []  # recent fall times, seconds (last 200)
         self._ref_d = mujoco.MjData(model)
         self._soles = {g for g in range(model.ngeom) if model.geom_group[g] == 2}
         self._floor = next((g for g in range(model.ngeom) if model.geom(g).name == "floor"), None)
@@ -175,6 +182,10 @@ class TrackingEnv:
     def reset(self, start_frame: int | None = None) -> np.ndarray:
         last = len(self.ref.qpos) - 2
         f = int(self.rng.integers(0, max(last - 5, 1))) if start_frame is None else start_frame
+        if start_frame is None and self._fails and self.rng.random() < self.cfg.fail_focus:
+            t = self._fails[int(self.rng.integers(len(self._fails)))]
+            t -= self.rng.uniform(0.0, self.cfg.fail_lead)
+            f = int(np.clip(round(t * self.ref.rate_hz), 0, max(last - 5, 0)))
         self.time = f / self.ref.rate_hz
         q, v = self._ref_state(self.time)
         mujoco.mj_resetData(self.m, self.d)
@@ -218,6 +229,8 @@ class TrackingEnv:
         reward, info = self._reward()
         info["helper_bw"] = float(helper_f / (self.mass * G))  # mean over the control step
         done = info["terminated"] or self.time >= self.ref.duration - self.ctrl_dt
+        if info["terminated"]:
+            self._fails = (self._fails + [self.time])[-200:]
         info["truncated"] = done and not info["terminated"]
         return self._observe(), reward, done, info
 

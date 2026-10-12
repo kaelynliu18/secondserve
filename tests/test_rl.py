@@ -248,3 +248,19 @@ def test_ankle_armature_applies_to_a_copy_of_the_model() -> None:
     ankle = [e2.m.jnt_dofadr[j] for j in range(e2.m.njnt) if "ankle" in e2.m.joint(j).name]
     assert ankle and np.allclose(e2.m.dof_armature[ankle], 0.02)
     assert np.allclose(caller.dof_armature, 0.0)
+
+
+def test_fail_focus_starts_practice_just_before_recorded_falls() -> None:
+    env = _env(config=EnvConfig(fail_focus=1.0, fail_lead=0.05))
+    env._fails = [0.3]
+    rate = env.ref.rate_hz
+    for _ in range(20):
+        env.reset()
+        assert 0.3 - 0.05 - 1 / rate <= env.time <= 0.3 + 1 / rate
+    plain = _env(config=EnvConfig())
+    plain._fails = [0.3]
+    starts = set()
+    for _ in range(20):
+        plain.reset()
+        starts.add(round(plain.time, 3))
+    assert len(starts) > 5  # uniform starts when fail_focus is 0
