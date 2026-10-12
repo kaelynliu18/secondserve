@@ -56,6 +56,11 @@ class EnvConfig:
     # stance_leg_scale x the stiffness. Springs toward the recorded angles on a planted leg
     # pushed the foot 5-13 cm off its spot within 0.13 s (policy-off probe, 2026-10-11).
     stance_leg_scale: float = 1.0
+    # Extra rotor inertia (kg m^2) on the ankle dofs. The foot (1.5 kg, about 0.003 kg m^2)
+    # chattered on the floor: with the policy and helper off the standing foot was airborne
+    # 19% of the first 0.4 s; 0.02 cut that to 5% (probe, 2026-10-11). Same device as the
+    # hands' armature (decision 014).
+    ankle_armature: float = 0.0
     stance_leg_keys: tuple[str, ...] = ("hip", "knee")
     # Contact friction: MuJoCo's default pyramidal cone with impratio 1 lets contacts slip
     # under load; the elliptic cone with a higher impratio grips harder (MuJoCo docs).
@@ -78,11 +83,15 @@ class TrackingEnv:
     ) -> None:  # fmt: skip
         self.cfg = config or EnvConfig()
         contact = self.cfg.elliptic_cone or self.cfg.impratio != 1.0
-        if self.cfg.stance_kappa > 0 or contact:
+        if self.cfg.stance_kappa > 0 or contact or self.cfg.ankle_armature:
             model = copy.deepcopy(model)  # damping or options change below; keep the caller's
         if self.cfg.elliptic_cone:
             model.opt.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
         model.opt.impratio = self.cfg.impratio
+        if self.cfg.ankle_armature:
+            for j in range(model.njnt):
+                if "ankle" in model.joint(j).name:
+                    model.dof_armature[model.jnt_dofadr[j]] += self.cfg.ankle_armature
         self.m, self.ref = model, ref
         self.d = mujoco.MjData(model)
         self.rng = np.random.default_rng(seed)

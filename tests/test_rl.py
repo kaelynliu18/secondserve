@@ -237,3 +237,14 @@ def test_stance_leg_scale_softens_only_the_planted_leg() -> None:
         planted = n.startswith("r_") and ("hip" in n or "knee" in n)
         assert x == (0.25 if planted else 1.0), n
     assert np.allclose(env.m.dof_damping[env._stiff], env._damp0 + s * env._c)
+
+
+def test_ankle_armature_applies_to_a_copy_of_the_model() -> None:
+    env = _env(config=EnvConfig(ankle_armature=0.02))
+    caller = copy.deepcopy(env.m)
+    for j in range(caller.njnt):
+        caller.dof_armature[caller.jnt_dofadr[j]] = 0.0
+    e2 = TrackingEnv(caller, env.ref, env.end_points, EnvConfig(ankle_armature=0.02))
+    ankle = [e2.m.jnt_dofadr[j] for j in range(e2.m.njnt) if "ankle" in e2.m.joint(j).name]
+    assert ankle and np.allclose(e2.m.dof_armature[ankle], 0.02)
+    assert np.allclose(caller.dof_armature, 0.0)
