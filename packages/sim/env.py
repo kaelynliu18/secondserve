@@ -95,7 +95,9 @@ class TrackingEnv:
         self.ctrl_dt = self.substeps * model.opt.timestep
         self.end_points = end_points
         self.mass = float(model.body_subtreemass[model.body("pelvis").id])
-        self.helper_scale = 1.0
+        # No help unless asked for: training sets the level every update. A default of 1
+        # silently put the helper into ad-hoc diagnostic rollouts (2026-10-11).
+        self.helper_scale = 0.0
         self.n_act = len(self.joint_dofs)
         self.time = 0.0
         self._ref_d = mujoco.MjData(model)
