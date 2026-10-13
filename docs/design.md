@@ -2,7 +2,7 @@
 
 Oct 9, 2026 · @Kaelyn
 
-<mark style="background-color:#d9f2d0">Light green marks what has been built and measured (status as of Oct 12, 2026, M0 to M3). Details and numbers are in `docs/decisions/` and `RESULTS.md`.</mark>
+<mark style="background-color:#d9f2d0">Light green marks what has been built and measured (status as of Oct 13, 2026, M0 to M3; M3 closed with its quality targets not met on the serve). Details and numbers are in `docs/decisions/` and `RESULTS.md`.</mark>
 
 ## 1. Summary
 
