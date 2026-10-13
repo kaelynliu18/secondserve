@@ -1,7 +1,8 @@
 # Media
 
-One short clip or plot per pipeline stage. In the simulation clips, lines are the simulated
-body and dots are the recording.
+One short clip or plot per pipeline stage. In the stick-figure simulation clips, lines are the
+simulated body and dots are the recording. In the shaded 3D clips (`m3_twin_*`), the solid
+body is the simulated twin and the translucent blue body is the recording.
 
 | File | Stage | Shows |
 | --- | --- | --- |
@@ -15,6 +16,8 @@ body and dots are the recording.
 | `m3_serve_nohelp_through_contact.gif` | M3 tracking | Serve under physics, no helper: through ball contact (1.47 s), falls at 1.51 of 1.67 s |
 | `m3_pitch_nohelp_ct4.gif` | M3 tracking | Pitch under physics, no helper: falls at 1.19 of 1.52 s |
 | `m3_consistency_bath.png`, `m3_consistency_driveline.png` | M3 recording check | Outside force and torque the recorded motion needs beyond what the feet can give, frame by frame (decision 016) |
-| `m3_optim_bath_lookahead.gif` | M3 tracking (current) | Serve by direct optimisation with look-ahead windows, no helper: 98% of the clip, through ball contact (decision 016) |
+| `m3_twin_bath.gif` | **M3 demo (current)** | Serve twin in 3D against the recording (ghost): direct optimisation, no helper, 98% of the clip, through contact; falls in the landing |
+| `m3_twin_driveline.gif` | **M3 demo (current)** | Pitch twin in 3D against the recording: whole clip, no helper, 7.2 deg |
+| `m3_optim_bath_lookahead.gif` | M3 tracking (stick figure) | Serve by direct optimisation with look-ahead windows, no helper: 98% of the clip, through ball contact (decision 016) |
 
 `archive/` (not in git) holds superseded experiment clips from earlier controller versions.

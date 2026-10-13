@@ -32,7 +32,7 @@ def main() -> None:
     p.add_argument("--tag", default="")
     a = p.parse_args()
     clip = load_clip(a.clip)
-    racket = clip.racket_head
+    racket = clip.racket_head if a.clip.startswith("bath") else None  # pitch: hand, not racket
     if a.run:
         res = np.load(a.run / "result.npz")
         t, q = res["t"], res["qpos"]

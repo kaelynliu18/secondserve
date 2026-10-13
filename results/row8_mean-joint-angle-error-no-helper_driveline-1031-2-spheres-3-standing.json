@@ -1,0 +1,11 @@
+{
+  "row": 8,
+  "metric": "mean joint-angle error, no helper",
+  "dataset": "driveline:1031_2:spheres:3:standing",
+  "value": 7.2204252766313575,
+  "unit": "deg",
+  "commit": "d5a69f7",
+  "dirty": false,
+  "date": "2026-10-13",
+  "notes": "direct optimisation (decision 016), no helper, run driveline_1031_2_spheres_3_standing_scored, code 4019d17; ball-hand speed at release 22.5 vs 26.0 m/s; whole clip; by thirds 4.6, 8.1, 7.8 deg"
+}

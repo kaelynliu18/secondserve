@@ -8,16 +8,24 @@ design and `KICKOFF.md` for scope and build order.
 
 ## Status
 
-Milestone M0 (scaffold). No pipeline stages yet.
+- M0 scaffold, M1 public data: passed. M2 physics body: closed as not met (pelvis residual
+  0.16-0.48 BW against a 0.10 BW target; decisions 009, 010).
+- M3 tracking and ball (branch `m3-tracking-ball`): a personal physics body reproduces a
+  public serve (Bath) and pitch (Driveline) with no outside help, tracked by direct
+  optimisation (decision 016). Pitch: whole clip at 7.2 deg mean joint error. Serve: through
+  ball contact, 98% of the clip, racket-head speed at contact 6% low. The analytic ball model
+  is joined to the simulated racket.
+- Next: M4, kinematics from two phones (decision 017).
 
 ## Scoreboard
 
 The current scoreboard is in [RESULTS.md](RESULTS.md), generated from `results/*.json`.
-Every row is "not yet measured".
+Rows 8 and 9 (M3) are measured; the rest are "not yet measured".
 
 ## Latest demo clip
 
-None yet. Clips go in `media/`, one per milestone.
+`media/m3_twin_bath.gif`: the serve twin in 3D (solid) against the recording (translucent).
+Index of clips: `media/README.md`.
 
 ## How to run
 
