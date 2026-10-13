@@ -1,8 +1,9 @@
 """Whole-body inverse kinematics: fit all joint angles to all markers at once.
 
 Each marker is a site fixed in its segment (a "virtual marker"), placed at the median of
-its position in that segment's frame over the trial. Per frame, damped Gauss-Newton on
-MuJoCo site Jacobians minimises the squared marker error, with a weak prior that pulls
+its position in that segment's frame over the trial. Per frame, damped least squares on
+MuJoCo site Jacobians (Levenberg-Marquardt: steps that raise the cost are rejected and
+damped harder) minimises the squared marker error, with a weak prior that pulls
 each hinge toward a starting solution (the direct per-segment estimate). The prior only
 matters for rotations the markers cannot see, such as twist of a hand with one marker.
 """
@@ -48,20 +49,24 @@ def fit_ik(
     names: list[str],
     qpos_init: np.ndarray,
     prior_weight: float = 0.01,
-    damping: float = 1e-6,
+    damping: float = 1e-3,
     max_iter: int = 20,
     tol: float = 1e-7,
+    weights: dict[str, float] | None = None,
 ) -> IKResult:
     """Fit qpos frame by frame to markers that have a site `m_<name>` in `model`.
 
     markers: (T, M, 3) world frame, metres; NaN markers are skipped in that frame.
     qpos_init: (T, nq) starting solution and prior target for the hinges.
     prior_weight: metres of marker error equivalent to 1 rad of hinge deviation.
+    weights: marker -> weight (default 1). Rigid, outcome-defining markers (the racket)
+        can be weighted up so soft-tissue markers absorb the misfit instead.
     """
     data = mujoco.MjData(model)
     used = [n for n in names if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, f"m_{n}") >= 0]
     site_ids = [model.site(f"m_{n}").id for n in used]
     cols = [names.index(n) for n in used]
+    w_mk = np.array([(weights or {}).get(n, 1.0) for n in used])
     hinge_dofs = np.array(
         [model.jnt_dofadr[j] for j in range(model.njnt) if model.jnt_type[j] == 3]
     )
@@ -72,33 +77,64 @@ def fit_ik(
     qpos = qpos_init.copy()
     jac = np.zeros((3, nv))
     err = np.full((T, len(used)), np.nan)
-    w2 = prior_weight**2
+
+    def residual(q: np.ndarray, t: int, ok: np.ndarray, target: np.ndarray):
+        """Stacked weighted marker residuals plus hinge prior rows, and their Jacobian."""
+        data.qpos[:] = q
+        mujoco.mj_kinematics(model, data)
+        mujoco.mj_comPos(model, data)
+        n = 3 * int(ok.sum())
+        J = np.zeros((n + len(hinge_dofs), nv))
+        r = np.zeros(n + len(hinge_dofs))
+        row = 0
+        for k, sid in enumerate(site_ids):
+            if not ok[k]:
+                continue
+            mujoco.mj_jacSite(model, data, jac, None, sid)
+            J[row : row + 3] = w_mk[k] * jac
+            r[row : row + 3] = w_mk[k] * (data.site_xpos[sid] - target[k])
+            row += 3
+        J[n + np.arange(len(hinge_dofs)), hinge_dofs] = prior_weight
+        r[n:] = prior_weight * (q[hinge_qpos] - qpos_init[t, hinge_qpos])
+        return r, J
+
+    def solve(q0: np.ndarray, t: int, ok: np.ndarray, target: np.ndarray):
+        """Levenberg-Marquardt: a step is kept only if it lowers the cost."""
+        q = q0.copy()
+        r, J = residual(q, t, ok, target)
+        cost, lam = float(r @ r), damping
+        for _ in range(max_iter):
+            g, H = J.T @ r, J.T @ J
+            while True:
+                # Marquardt scaling plus a floor, so directions the markers cannot see
+                # (zero curvature) are still damped instead of taking unbounded steps.
+                floor = 1e-6 * np.trace(H) / nv + 1e-12
+                dq = -np.linalg.solve(H + lam * np.diag(np.diag(H) + floor), g)
+                q_new = q.copy()
+                mujoco.mj_integratePos(model, q_new, dq, 1.0)
+                r_new, J_new = residual(q_new, t, ok, target)
+                if r_new @ r_new < cost:
+                    q, r, J, cost = q_new, r_new, J_new, float(r_new @ r_new)
+                    lam = max(lam / 10, 1e-12)
+                    break
+                lam *= 10
+                if lam > 1e8:
+                    return q, cost
+            if np.linalg.norm(dq) < tol:
+                break
+        return q, cost
+
     for t in range(T):
         target = markers[t, cols]
         ok = ~np.isnan(target).any(axis=1)
-        q = qpos[t]
-        for _ in range(max_iter):
-            data.qpos[:] = q
-            mujoco.mj_kinematics(model, data)
-            mujoco.mj_comPos(model, data)
-            J = np.zeros((3 * ok.sum(), nv))
-            r = np.zeros(3 * ok.sum())
-            row = 0
-            for k, sid in enumerate(site_ids):
-                if not ok[k]:
-                    continue
-                mujoco.mj_jacSite(model, data, jac, None, sid)
-                J[row : row + 3] = jac
-                r[row : row + 3] = data.site_xpos[sid] - target[k]
-                row += 3
-            H = J.T @ J + damping * np.eye(nv)
-            g = J.T @ r
-            H[hinge_dofs, hinge_dofs] += w2
-            g[hinge_dofs] += w2 * (q[hinge_qpos] - qpos_init[t, hinge_qpos])
-            dq = -np.linalg.solve(H, g)
-            mujoco.mj_integratePos(model, q, dq, 1.0)
-            if np.linalg.norm(dq) < tol:
-                break
+        # Start from the direct estimate; after frame 0 also from the previous solution,
+        # kept only if clearly better (a tie can be the same pose with a hinge wrapped by
+        # 2 pi, which would break continuity).
+        q, cost = solve(qpos_init[t], t, ok, target)
+        if t > 0 and max_iter > 0:
+            q2, cost2 = solve(qpos[t - 1], t, ok, target)
+            if cost2 < 0.5 * cost and cost - cost2 > 1e-8:
+                q = q2
         data.qpos[:] = q
         mujoco.mj_kinematics(model, data)
         err[t, ok] = np.linalg.norm(data.site_xpos[site_ids][ok] - target[ok], axis=1)

@@ -1,0 +1,190 @@
+"""Direct trajectory optimisation of a tracking clip (decision 016).
+
+Instead of a learned policy, each window of the clip gets open-loop corrections to the
+computed-torque controller's joint targets: one smooth curve per actuated joint, linear
+between `knots` evenly spaced control points, in policy action units (x `action_scale` rad).
+Separable CMA-ES tunes them to minimise joint-angle error against the recording, plus a
+pelvis-position term and a penalty for falling. Windows overlap: each starts from the state
+the previous window's best solution reached after `step_s`, so the stitched rollout is one
+continuous simulation with no resets and no helper.
+
+All times in seconds, angles in radians, world frame (z up, metres).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import mujoco
+import numpy as np
+
+from secondserve.sim.env import TrackingEnv
+
+
+@dataclass
+class OptimConfig:
+    window_s: float = 0.3
+    step_s: float = 0.2  # committed part of each window; the rest is look-ahead
+    knots: int = 5
+    pop: int = 24
+    gens: int = 300
+    sigma0: float = 0.3
+    seed: int = 0
+    pelvis_weight: float = 10.0  # per m^2 of pelvis position error, against rad^2 of joints
+    fall_weight: float = 5.0  # x (1 - share of the window completed)^2
+
+
+def sep_cma_es(
+    f: Callable[[np.ndarray], float], x0: np.ndarray, sigma0: float, pop: int, gens: int,
+    rng: np.random.Generator, log: Callable[[int, float, float], None] | None = None,
+) -> tuple[np.ndarray, float, list[float]]:  # fmt: skip
+    """Minimise f with separable (diagonal) CMA-ES (Ros and Hansen 2008). Returns the best
+    point seen, its value and the per-generation best values. x0 is always evaluated, so the
+    result is never worse than the start."""
+    n = len(x0)
+    mu = pop // 2
+    w = np.log(mu + 0.5) - np.log(np.arange(1, mu + 1))
+    w /= w.sum()
+    mueff = 1 / np.sum(w**2)
+    cs = (mueff + 2) / (n + mueff + 5)
+    ds = 1 + 2 * max(0.0, np.sqrt((mueff - 1) / (n + 1)) - 1) + cs
+    cc = 4 / (n + 4)
+    c1 = 2 / ((n + 1.3) ** 2 + mueff) * (n + 2) / 3
+    cmu = min(1 - c1, 2 * (mueff - 2 + 1 / mueff) / ((n + 2) ** 2 + mueff) * (n + 2) / 3)
+    chi = np.sqrt(n) * (1 - 1 / (4 * n) + 1 / (21 * n * n))
+    m, sigma, d = x0.astype(float).copy(), sigma0, np.ones(n)
+    ps, pc = np.zeros(n), np.zeros(n)
+    best_x, best_f = m.copy(), float(f(m))
+    hist = []
+    for g in range(gens):
+        z = rng.standard_normal((pop, n))
+        xs = m + sigma * d * z
+        fs = np.array([f(x) for x in xs])
+        order = np.argsort(fs)
+        if fs[order[0]] < best_f:
+            best_x, best_f = xs[order[0]].copy(), float(fs[order[0]])
+        zw = w @ z[order[:mu]]
+        m = m + sigma * d * zw
+        ps = (1 - cs) * ps + np.sqrt(cs * (2 - cs) * mueff) * zw
+        hs = np.linalg.norm(ps) / np.sqrt(1 - (1 - cs) ** (2 * (g + 1))) < (1.4 + 2 / (n + 1)) * chi
+        pc = (1 - cc) * pc + hs * np.sqrt(cc * (2 - cc) * mueff) * d * zw
+        d2 = (1 - c1 - cmu) * d**2 + c1 * pc**2 + cmu * (w @ (d * z[order[:mu]]) ** 2)
+        d = np.sqrt(np.maximum(d2, 1e-12))
+        sigma *= np.exp((cs / ds) * (np.linalg.norm(ps) / chi - 1))
+        hist.append(best_f)
+        if log is not None:
+            log(g, best_f, sigma)
+    return best_x, best_f, hist
+
+
+def actions(x: np.ndarray, n_act: int, knots: int, n_steps: int) -> np.ndarray:
+    """(n_steps, n_act) policy actions, linear between `knots` control points per joint."""
+    w = x.reshape(n_act, knots)
+    s = np.linspace(0.0, 1.0, n_steps)
+    k = np.linspace(0.0, 1.0, knots)
+    return np.stack([np.interp(s, k, w[j]) for j in range(n_act)], axis=1)
+
+
+def set_state(env: TrackingEnv, t: float, qpos: np.ndarray, qvel: np.ndarray) -> None:
+    """Put `env` at time `t` in state (qpos, qvel); helper stays at its current level."""
+    env.reset(start_frame=min(int(round(t * env.ref.rate_hz)), len(env.ref.qpos) - 1))
+    env.time = t
+    env.d.qpos[:], env.d.qvel[:] = qpos, qvel
+    mujoco.mj_forward(env.m, env.d)
+
+
+def rollout(
+    env: TrackingEnv, t0: float, q0: np.ndarray, v0: np.ndarray, acts: np.ndarray,
+) -> dict:  # fmt: skip
+    """Run `acts` from state (q0, v0) at t0. Returns times, qpos, qvel (one row per control
+    step completed), per-step joint MSE (rad^2) and pelvis error (m), and whether it fell."""
+    set_state(env, t0, q0, v0)
+    ts, qs, vs, jerr, perr = [], [], [], [], []
+    fell = False
+    for a in acts:
+        _, _, done, info = env.step(a)
+        if info.get("unstable"):
+            fell = True
+            break
+        q_r, _ = env._ref_state(env.time)
+        e = np.zeros(env.m.nv)
+        mujoco.mj_differentiatePos(env.m, e, 1.0, env.d.qpos, q_r)
+        ts.append(env.time)
+        qs.append(env.d.qpos.copy())
+        vs.append(env.d.qvel.copy())
+        jerr.append(float(np.mean(e[env.joint_dofs] ** 2)))
+        perr.append(float(np.linalg.norm(env.d.qpos[:3] - q_r[:3])))
+        if done:
+            fell = bool(info.get("terminated"))
+            break
+    return {"t": np.array(ts), "qpos": np.array(qs), "qvel": np.array(vs),
+            "joint_mse": np.array(jerr), "pelvis_err": np.array(perr), "fell": fell}  # fmt: skip
+
+
+def fine_replay(
+    env: TrackingEnv, window: dict, knots: int, t_lo: float, t_hi: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:  # fmt: skip
+    """Replay one optimised window (an entry of `optimise_clip`'s "windows") and return the
+    physics-step states between t_lo and t_hi: t (N,) s, qpos (N, nq), qvel (N, nv). Used where
+    the control rate is too coarse, such as racket speed at ball contact."""
+    acts = actions(np.asarray(window["x"]), env.n_act, knots, window["n_steps"])
+    env.substep_log = []
+    try:
+        rollout(env, window["t0"], np.asarray(window["q0"]), np.asarray(window["v0"]), acts)
+        log = [s for s in env.substep_log if t_lo - 1e-9 <= s[0] <= t_hi + 1e-9]
+    finally:
+        env.substep_log = None
+    return (np.array([s[0] for s in log]), np.array([s[1] for s in log]),
+            np.array([s[2] for s in log]))  # fmt: skip
+
+
+def window_cost(out: dict, n_steps: int, cfg: OptimConfig) -> float:
+    done = len(out["joint_mse"]) / n_steps
+    if not len(out["joint_mse"]):
+        return 1.0 + cfg.fall_weight
+    track = np.mean(out["joint_mse"]) + cfg.pelvis_weight * np.mean(out["pelvis_err"] ** 2)
+    return float(track + cfg.fall_weight * (1.0 - done) ** 2)
+
+
+def optimise_clip(
+    env: TrackingEnv, cfg: OptimConfig, t_start: float = 0.0, t_end: float | None = None,
+    log: Callable[[str], None] = print,
+) -> dict:  # fmt: skip
+    """Optimise the clip window by window from the recorded state at `t_start`. Returns the
+    stitched rollout (t, qpos, qvel, joint_mse, pelvis_err), per-window solutions and costs,
+    and whether and when it fell."""
+    t_end = env.ref.duration - env.ctrl_dt if t_end is None else t_end
+    rng = np.random.default_rng(cfg.seed)
+    q0, v0 = env._ref_state(t_start)
+    t0 = t_start
+    parts, sols = [], []
+    while t0 < t_end - 1e-9:
+        win = min(cfg.window_s, t_end - t0)
+        n_steps = max(1, int(round(win / env.ctrl_dt)))
+        last = t0 + cfg.step_s >= t_end - 1e-9
+        n_keep = n_steps if last else max(1, int(round(cfg.step_s / env.ctrl_dt)))
+
+        def f(x: np.ndarray, t0=t0, q0=q0, v0=v0, n_steps=n_steps) -> float:
+            acts = actions(x, env.n_act, cfg.knots, n_steps)
+            return window_cost(rollout(env, t0, q0, v0, acts), n_steps, cfg)
+
+        x0 = np.zeros(env.n_act * cfg.knots)
+        f0 = f(x0)
+        x, fx, _ = sep_cma_es(f, x0, cfg.sigma0, cfg.pop, cfg.gens, rng)
+        out = rollout(env, t0, q0, v0, actions(x, env.n_act, cfg.knots, n_steps))
+        keep = {k: (v[:n_keep] if isinstance(v, np.ndarray) else v) for k, v in out.items()}
+        parts.append(keep)
+        sols.append({"t0": t0, "q0": q0, "v0": v0, "n_steps": n_steps, "x": x, "cost": fx,
+                     "cost_zero": f0})  # fmt: skip
+        err = np.degrees(np.sqrt(np.mean(keep["joint_mse"]))) if len(keep["joint_mse"]) else np.nan
+        log(f"window {t0:.3f}-{t0 + win:.3f} s: cost {f0:.4f} -> {fx:.4f}, "
+            f"joint error {err:.1f} deg over the kept part")  # fmt: skip
+        if len(keep["t"]) < n_keep:
+            break  # fell inside the kept part: stop here
+        t0, q0, v0 = keep["t"][-1], keep["qpos"][-1], keep["qvel"][-1]
+    keys = ("t", "qpos", "qvel", "joint_mse", "pelvis_err")
+    joined = {k: np.concatenate([p[k] for p in parts]) for k in keys}
+    joined["fell"] = bool(len(joined["t"]) == 0 or joined["t"][-1] < t_end - 2 * env.ctrl_dt)
+    joined["windows"] = sols
+    return joined

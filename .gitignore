@@ -52,3 +52,9 @@ wandb/
 
 # Claude Code local settings (shared settings.json is tracked)
 .claude/settings.local.json
+
+# Superseded experiment clips, kept locally only
+media/archive/
+
+# MuJoCo warning log, written at runtime
+MUJOCO_LOG.TXT

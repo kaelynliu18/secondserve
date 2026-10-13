@@ -41,17 +41,27 @@ def lowpass(x: np.ndarray, rate_hz: float, cutoff_hz: float, order: int = 4) -> 
     return filtfilt(b, a, flat, axis=0).reshape(x.shape)
 
 
-def poses_to_qpos(model: mujoco.MjModel, poses: SegmentPoses) -> np.ndarray:
-    """(T, nq) qpos for `model` from segment poses (world frame, metres, radians)."""
+def poses_to_qpos(
+    model: mujoco.MjModel, poses: SegmentPoses, extra: list[tuple[str, str, str]] = ()
+) -> np.ndarray:
+    """(T, nq) qpos for `model` from segment poses (world frame, metres, radians).
+
+    extra: (segment, parent, joint) beyond `TREE`, such as the racket's grip; each must be
+    a ball joint. A body's own fixed orientation in its parent (`quat` in the XML) is
+    taken out, so the joint carries only the rotation on top of it.
+    """
     T = poses.n_frames
     qpos = np.zeros((T, model.nq))
     root = model.joint("root").qposadr[0]
     qpos[:, root : root + 3] = poses.origin["pelvis"]
     qpos[:, root + 3 : root + 7] = _continuous_quat(poses.rot["pelvis"])
-    for name, parent, joint in TREE:
+    for name, parent, joint in [*TREE, *extra]:
         if parent is None:
             continue
         rel = np.einsum("tji,tjk->tik", poses.rot[parent], poses.rot[name])
+        body_q = model.body(name).quat  # w, x, y, z
+        body_r = Rotation.from_quat(body_q[[1, 2, 3, 0]]).as_matrix()
+        rel = np.einsum("ji,tjk->tik", body_r, rel)
         if joint in BALL_JOINTS:
             adr = model.joint(joint).qposadr[0]
             qpos[:, adr : adr + 4] = _continuous_quat(rel)

@@ -2,6 +2,8 @@
 
 Oct 9, 2026 · @Kaelyn
 
+<mark style="background-color:#d9f2d0">Light green marks what has been built and measured (status as of Oct 13, 2026, M0 to M3; M3 closed with its quality targets not met on the serve). Details and numbers are in `docs/decisions/` and `RESULTS.md`.</mark>
+
 ## 1. Summary
 
 SecondServe is buildable as a capstone if the twin is three linked layers and the serve is reproduced by a learned tracking policy inside a physics simulator.
@@ -9,10 +11,10 @@ SecondServe is buildable as a capstone if the twin is three linked layers and th
 | Question | Decision | Reason |
 | --- | --- | --- |
 | How many camera angles | 3 phones at 240 fps; 2 is the floor | Shoulder rotation and racket pose need two clear views at every instant |
-| Body model | SMPL shape space as the hub, biomechanical (SKEL-style) joints on the hitting arm | One shape vector drives skin, skeleton and physics |
-| Simulator | MuJoCo, with MuJoCo Warp for parallel training | Mature contact, open tooling, GPU scale |
-| Reproducing the serve | Tracking policy fine-tuned per athlete from a pretrained tracker | Closed-loop control survives noise that breaks open-loop torque replay |
-| Ball | Analytic impact and flight model | String contact lasts about 5 ms; simulating it adds error, not accuracy |
+| Body model | SMPL shape space as the hub from M4, biomechanical (SKEL-style) joints on the hitting arm; <mark style="background-color:#d9f2d0">until then a body built from markers (decision 004)</mark> | One shape vector drives skin, skeleton and physics |
+| Simulator | MuJoCo; <mark style="background-color:#d9f2d0">CPU worker processes for single-clip training</mark>, MuJoCo Warp only if GPU scale is needed | Mature contact, open tooling |
+| Reproducing the serve | <mark style="background-color:#d9f2d0">Per-clip tracking policy trained on the athlete's own body, correcting a computed-torque controller</mark> (decisions 012, 014) | Closed-loop control survives noise that breaks open-loop torque replay; a pretrained SMPL tracker would discard the personal segment lengths and masses |
+| Ball | <mark style="background-color:#d9f2d0">Analytic impact and flight model</mark> | String contact lasts about 5 ms; simulating it adds error, not accuracy |
 | Technique fixes | Edit one feature, re-simulate under the athlete's torque limits, rank by gain per unit of change | Every suggestion stays physically reachable and explainable |
 | Look | Gaussian-splat avatar on SMPL-X in three.js, with an x-ray skeleton mode | Photoreal identity, plus a view that shows the mechanics |
 
@@ -199,6 +201,8 @@ No row is strong everywhere, so the design uses a hub and spokes. SMPL shape is 
 
 If commercial use matters later, swap the hub to MHR and regenerate. The `BodyModel` interface in section 15 exists to make that swap cheap.
 
+<mark style="background-color:#d9f2d0">**Built so far (decisions 004, 013).** Until SMPL arrives in M4, the body is built from motion-capture markers: segment lengths from functional joint centres (SCoRE, ankle sphere fit), mass and inertia from de Leva 1996 tables scaled to body mass, Harrington hip centres. 16 segments, with the trunk split into lumbar and thorax. It is behind the same `BodyModel` interface, so SMPL replaces it without touching the simulator.</mark>
+
 ### 6.2 Where each parameter comes from
 
 | Parameter group | Source | Confidence |
@@ -220,6 +224,8 @@ Torque limits are the weakest input and the one the what-if engine leans on most
 
 Pass 2 matters because of an observability problem. Near full elbow extension at contact, shoulder rotation and forearm pronation produce nearly the same wrist position. Body keypoints alone cannot separate them. The tracked racket orientation, combined with anatomical joint axes, can.
 
+<mark style="background-color:#d9f2d0">**As built (decisions 010, 013, 014).** Neither pass exactly. Most joints are three hinges with a per-joint Euler order; knees, elbows and the hitting wrist use functional axes fitted from the motion. Shoulders are ball joints, because three hinges hit gimbal lock at the serve's extreme external rotation. The racket hangs from the hand on a ball "grip" joint, because players let it pivot in the fingers by up to 80° before contact. A weld gave up to 6% head-speed error. Whole-body inverse kinematics fits all joint angles to all markers at once.</mark>
+
 ### 6.4 Actuators
 
 Each joint is driven by a torque generator whose ceiling depends on joint angle and joint speed:
@@ -229,6 +235,8 @@ Each joint is driven by a torque generator whose ceiling depends on joint angle 
 ```
 
 The speed term is not optional. Muscles lose force as they shorten faster, and a model without that loss will find extra racket speed by spinning joints at rates no athlete can reach.
+
+**Status: not built yet. Required before the what-if engine (section 8).** The M3 tracker uses placeholder constant ceilings: 1.5 times the peak inverse-dynamics torque on the clip, with body-weight floors for legs and trunk. That is enough to show the serve can be tracked. It cannot rank technique changes, because nothing stops a lever edit from spinning a joint faster than the athlete can.
 
 ### 6.5 System identification
 
@@ -240,10 +248,10 @@ The serve is reproduced when a control policy drives the personal body through t
 
 ### 7.1 Five steps
 
-1. **Kinematic reference.** Run 2D keypoints on every frame at 240 fps and SAM 3D Body on every fourth frame in each view. Fit the body model to all views at once with one shared shape, smooth joint angles with a spline, and solve racket pose from its mask and tape marks.
-2. **Inverse-dynamics check.** Feed the reference through MuJoCo's inverse dynamics. Large phantom forces on the pelvis mean the kinematics or the mass model are wrong. Fix those before training anything.
-3. **Tracking policy.** Start from a pretrained general tracker and fine-tune on this athlete's serves with a reward on joint angles, joint speeds, racket-head path and centre of mass. Allow a small helper force on the pelvis early, then anneal it to zero. KinTwin uses a similar helper force.
-4. **Ball model.** At the frame of contact, read racket velocity and face angle at the impact point and compute the outgoing ball analytically. Integrate flight with drag and spin lift to the bounce.
+1. **Kinematic reference.** Run 2D keypoints on every frame at 240 fps and SAM 3D Body on every fourth frame in each view. Fit the body model to all views at once with one shared shape, smooth joint angles with a spline, and solve racket pose from its mask and tape marks. <mark style="background-color:#d9f2d0">On public marker data: whole-body IK with a Levenberg-Marquardt solver, references low-passed at 40 Hz; 20 Hz cost 9% of peak racket speed (decision 013). For the athlete's data, choose the cutoff per marker by residual analysis.</mark>
+2. **Inverse-dynamics check.** Feed the reference through MuJoCo's inverse dynamics. Large phantom forces on the pelvis mean the kinematics or the mass model are wrong. Fix those before training anything. <mark style="background-color:#d9f2d0">Done on 403 Driveline pitches with force plates. **Recorded as not met:** the best median residual is 0.16 body weights (BW) in the wind-up and 0.48 BW in the delivery, against the 0.10 BW target (decisions 009, 010). Moved on with your agreement; revisit if the body model causes problems downstream.</mark>
+3. **Tracking policy.** Train a tracking policy on this athlete's own body and serves, with a reward on joint angles, joint speeds, racket-head path and centre of mass. Allow a small helper force on the pelvis early, then anneal it to zero. KinTwin uses a similar helper force. <mark style="background-color:#d9f2d0">As built (decisions 012, 014): PPO, one policy per clip, no pretrained tracker. A pretrained SMPL tracker would need our body retargeted onto SMPL's, losing the segment lengths and masses the what-if engine relies on. Each physics step, a computed-torque controller turns the reference motion into joint torques. The policy adds target-angle corrections, and every torque is clipped at that joint's ceiling. The pelvis helper is automatic and capped. It is lowered only while most training episodes succeed, and evaluation is always at zero helper. First 100M-step run on Bath serve 39: at 30M steps and 40% helper, the policy tracks the whole serve at 2.8° mean joint error; with no helper it does not yet stay up.</mark> <mark style="background-color:#d9f2d0">**Changed (decision 016, Oct 12):** the learned policy bought survival by leaving the recorded technique, so the serve is now tracked by direct optimisation: CMA-ES tunes smooth corrections to the controller's joint targets in overlapping windows, as in individual torque-driven cricket-bowling simulations. Same body, controller and torque ceilings; no helper. Bath serve 39: 98% of the clip, through ball contact. The learned-policy code is kept as a fallback.</mark>
+4. **Ball model.** At the frame of contact, read racket velocity and face angle at the impact point and compute the outgoing ball analytically. Integrate flight with drag and spin lift to the bounce. <mark style="background-color:#d9f2d0">Built and tested: apparent restitution, tangential grip impulse with a friction cap, drag coefficient 0.507, lift coefficient 0.6 × spin ratio. Joined to the simulated racket (`sim.hit`): velocity and face normal at the impact point from physics-step states around contact. Sampling the motion at the 90 Hz control rate read racket speed 5-8% low, because the speed peaks between samples.</mark>
 5. **Calibrate and hold out.** Tune the uncertain parameters from section 6.5 on eight serves. Report every metric below on the two that were held out.
 
 ### 7.2 Why a policy, not replayed torques
@@ -279,7 +287,7 @@ These are engineering targets set for this project, not published benchmarks. Th
 
 ### 7.5 Compute
 
-A single-athlete fine-tune is a small job next to the 12 hours on four A100s that ProtoMotions quotes for all of AMASS. Plan for hours on one GPU and measure it in week 6.
+A single-athlete fine-tune is a small job next to the 12 hours on four A100s that ProtoMotions quotes for all of AMASS. Plan for hours on one GPU and measure it in week 6. <mark style="background-color:#d9f2d0">Measured: single-clip training runs about 5,700 steps per second on the Mac CPU with 8 workers, so 100M steps take about 5 hours. No GPU needed so far.</mark>
 
 ## 8. What-if engine
 

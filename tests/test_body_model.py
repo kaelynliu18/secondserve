@@ -16,6 +16,12 @@ from secondserve.athlete.segments import (
 from secondserve.sim.inverse_dynamics import inverse_dynamics, lowpass, poses_to_qpos
 
 
+def _balls(m: mujoco.MjModel) -> list[str]:
+    """Ball joints that exist in this model (the racket grip only exists with a racket)."""
+    names = {m.joint(i).name for i in range(m.njnt)}
+    return sorted(j for j in BALL_JOINTS if j in names)
+
+
 def test_frames_are_right_handed_and_orthonormal() -> None:
     rng = np.random.default_rng(1)
     for make in (frame_from_z_y, frame_from_x_y):
@@ -92,7 +98,7 @@ def test_joint_angles_recovered_from_known_motion() -> None:
     amp, freq = rng.uniform(0.2, 1.2, m.nq - 7), rng.uniform(0.5, 2, m.nq - 7)
     qpos[:, 7:] = amp * np.sin(2 * np.pi * freq * t[:, None])  # hinges; balls set below
     # Ball joints (shoulders): a large rotation, past every Euler singularity.
-    ball = [m.joint(j).qposadr[0] for j in BALL_JOINTS]
+    ball = [m.joint(j).qposadr[0] for j in _balls(m)]
     for k, adr in enumerate(ball):
         ang, axis = 2.5 * t, np.array([1.0, 1.0 + k, 0.5]) / np.linalg.norm([1.0, 1.0 + k, 0.5])
         qpos[:, adr : adr + 4] = np.column_stack([np.cos(ang / 2), np.outer(np.sin(ang / 2), axis)])

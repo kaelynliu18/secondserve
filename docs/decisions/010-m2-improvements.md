@@ -12,9 +12,15 @@ pitches). Median pelvis residual RMS / body weight; p90 in brackets.
 | 1b. Shoulders as ball joints | IK | 0.157 (0.71) | 0.560 (1.01) | 0.396 (1.49) | 11 mm |
 | 2. Trunk split (lumbar + thorax) | IK | 0.161 (0.57) | 0.494 (0.93) | 0.381 (1.41) | 10.5 mm |
 | 3. de Leva rows fixed | IK | 0.159 (0.58) | 0.507 (0.94) | 0.382 (1.41) | 10.5 mm |
+| 4. Robust IK solver (decision 013) | IK | 0.157 (0.28) | 0.483 (0.71) | 0.355 (0.49) | 10.5 mm |
 | 3, for comparison | direct | 0.251 (0.42) | 1.243 (1.79) | 0.616 (0.81) | 20 mm |
 
-Pitches under the 10% target after step 3: wind-up 2.2%, delivery 0%, whole 0%.
+Pitches under the 10% target after step 3: wind-up 2.2%, delivery 0%, whole 0%. After
+step 4: wind-up 3.2%, delivery 0%, whole 0%.
+
+Step 4 came later, from M3: the Gauss-Newton IK diverged on some frames, and replacing it
+with Levenberg-Marquardt (decision 013) removed most of the tail. The "wind-up tail"
+listed below as still to look at was mostly that divergence.
 
 ## What each step did
 

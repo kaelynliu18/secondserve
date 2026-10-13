@@ -17,6 +17,9 @@ from secondserve.kinematics.ik import fit_ik, virtual_markers
 from secondserve.sim.inverse_dynamics import lowpass, poses_to_qpos
 
 METHODS = ("direct", "ik")
+# Racket markers are rigid and define the outcome (head speed at contact); weighting them
+# up makes the hand's soft-tissue markers absorb the racket-hand mismatch (decision 013).
+RACKET_MARKER_WEIGHT = 5.0
 
 
 @dataclass
@@ -50,3 +53,47 @@ def fit_driveline_body(
     qpos = poses_to_qpos(model, poses)
     fit = fit_ik(model, mk, names, qpos, max_iter=0 if method == "direct" else 20)
     return FittedBody(model, fit.qpos, poses, segs, fit.marker_rms)
+
+
+def bath_defaults(markers: np.ndarray) -> tuple[float, float]:
+    """(height_m, mass_kg) population defaults for an unmeasured Bath player.
+
+    Height: standing head-marker centroid in the first 20 frames plus 0.10 m to the
+    vertex (estimate). Mass: BMI 23 kg/m^2 at that height (population default).
+    """
+    from secondserve.datasets import bath
+
+    head = np.nanmedian(markers[:20, bath.SEGMENTS["head"], 2])
+    height = float(head + 0.10)
+    return height, 23.0 * height**2
+
+
+def fit_bath_body(
+    markers: np.ndarray, rate_hz: float, mass_kg: float, cutoff_hz: float,
+    method: str = "ik", name: str = "bath",
+) -> tuple[FittedBody, BathBodyKinematics]:  # noqa: F821  # fmt: skip
+    """Bath serve: functional joint centres, 16-segment body plus welded racket, joint angles."""
+    from secondserve.athlete.bath_body import (
+        MARKER_NAMES,
+        MARKER_SEGMENT,
+        bath_kinematics,
+        racket_segment,
+    )
+
+    if method not in METHODS:
+        raise ValueError(f"method must be one of {METHODS}")
+    mk = lowpass(markers, rate_hz, cutoff_hz)
+    kin = bath_kinematics(mk, rate_hz)
+    segs = build_segments(kin.poses, mass_kg)
+    racket, quat = racket_segment(kin)
+    racket.quat = quat
+    poses = kin.poses
+    poses.rot["racket"], poses.origin["racket"] = kin.racket_rot, kin.racket_origin
+    poses.end["racket"] = kin.head_point
+    sites = virtual_markers(mk, MARKER_NAMES, MARKER_SEGMENT, poses)
+    model = mujoco.MjModel.from_xml_string(to_mjcf(segs + [racket], name, sites=sites))
+    qpos = poses_to_qpos(model, poses, extra=[("racket", "r_hand", "grip")])
+    racket_w = {n: RACKET_MARKER_WEIGHT for n, seg in MARKER_SEGMENT.items() if seg == "racket"}
+    fit = fit_ik(model, mk, MARKER_NAMES, qpos, max_iter=0 if method == "direct" else 20,
+                 weights=racket_w)  # fmt: skip
+    return FittedBody(model, fit.qpos, poses, segs + [racket], fit.marker_rms), kin

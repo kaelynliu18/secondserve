@@ -1,0 +1,204 @@
+"""Build tracking clips (simulation model + reference + end points) from public data."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import mujoco
+import numpy as np
+
+from secondserve.athlete.build import bath_defaults, fit_bath_body, fit_driveline_body
+from secondserve.datasets import bath, driveline
+from secondserve.sim.inverse_dynamics import lowpass
+from secondserve.sim.tracking import (
+    Reference,
+    build_sim_model,
+    foot_contacts,
+    torque_ceilings_from_reference,
+)
+
+TRACK_CUTOFF_HZ = 40.0  # decision 013
+# With one marker per foot, Bath foot pitch is inferred and flips quickly when the foot
+# rolls onto the toes: the raw reference had the back ankle at 48 rad/s, which blew up the
+# simulation at push-off. Ankle angles are low-passed harder (decision 014).
+BATH_ANKLE_CUTOFF_HZ = 12.0
+# 1/900 s reproduces the Bath serve as well as 1/1800 (full-help computed torque: joint
+# error 0.064 vs 0.051 deg, racket speed at contact equal to 0.01 m/s) at half the cost.
+SIM_TIMESTEP = 1 / 900
+
+# M3 placeholder minimum ceilings, N m per kg of body mass. Contact-free inverse dynamics
+# underestimates stance joints (it never sees body weight on the feet), so legs and trunk
+# get a floor. Not the strength model the what-if engine will use (design 6.2, 6.4).
+CEILING_FLOOR_NM_PER_KG = {
+    ("hip", "knee", "ankle", "lumbar", "thoracic"): 2.0,
+    ("shoulder", "elbow", "neck"): 0.5,
+    ("wrist", "grip"): 0.3,
+}
+
+
+# The hand is a light link between the forearm and a heavy racket; under exploration noise
+# the wrist and grip dofs went numerically unstable (20 of 30 random episodes). A small
+# armature and passive damping on those dofs, integrated implicitly, fixed it (3 of 30) and
+# leave tracking unchanged (decision 014). Both are small next to the racket's inertia about
+# the grip (swing ~0.017 kg m^2); a real grip is compliant and damped anyway.
+HAND_ARMATURE = 0.001  # kg m^2
+HAND_DAMPING = 0.05  # N m s / rad
+
+
+def _stabilise_hands(sim: mujoco.MjModel) -> None:
+    for j in range(sim.njnt):
+        name = sim.joint(j).name
+        if name.startswith(("r_wrist", "l_wrist", "grip")):
+            adr = sim.jnt_dofadr[j]
+            n = 3 if sim.jnt_type[j] == mujoco.mjtJoint.mjJNT_BALL else 1
+            sim.dof_armature[adr : adr + n] = HAND_ARMATURE
+            sim.dof_damping[adr : adr + n] = HAND_DAMPING
+    sim.opt.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
+
+
+# Joint ranges (design 6.2: "range-of-motion clip plus a small margin"). The public clips
+# are their own range-of-motion data: each joint may move over the range it uses in the
+# clip plus this margin. Without limits, stance ankles spun through 260 degrees about the
+# shin while the body tried to stand still; real joints stop at ligaments and bone.
+RANGE_MARGIN = np.radians(20.0)
+
+
+def apply_joint_ranges(sim: mujoco.MjModel, qpos: np.ndarray, margin: float = RANGE_MARGIN) -> None:
+    """Limit every hinge to [min, max] of its angle over `qpos` (T, nq) +- `margin` (rad),
+    and every ball joint to its largest rotation from the zero pose + `margin` (at most
+    pi). The free root is left unlimited."""
+    for j in range(sim.njnt):
+        adr, kind = sim.jnt_qposadr[j], sim.jnt_type[j]
+        if kind == mujoco.mjtJoint.mjJNT_HINGE:
+            lo, hi = qpos[:, adr].min() - margin, qpos[:, adr].max() + margin
+        elif kind == mujoco.mjtJoint.mjJNT_BALL:
+            w = np.clip(np.abs(qpos[:, adr]), 0.0, 1.0)
+            lo, hi = 0.0, min(np.pi, float((2 * np.arccos(w)).max()) + margin)
+        else:
+            continue
+        sim.jnt_limited[j] = 1
+        sim.jnt_range[j] = (lo, hi)
+
+
+def set_sole_condim(sim: mujoco.MjModel, condim: int) -> None:
+    """MuJoCo contact dimension for soles and floor: 3 is sliding friction only; 4 adds
+    torsional friction (the friction attribute's second value, 0.02 m), 6 also rolling.
+    With 3, a foot on one sphere spun freely (up to 15 rad/s) while the recorded foot stood
+    still; 4 raised the trained pitch policy from 41% to 58% of the clip (decision 015)."""
+    for g in range(sim.ngeom):
+        if sim.geom_group[g] == 2 or sim.geom(g).name == "floor":
+            sim.geom_condim[g] = condim
+
+
+@dataclass
+class Clip:
+    """sim: MuJoCo model with floor, soles and motors. kin: kinematic model (with marker
+    sites). ref: reference on `sim`'s generalised coordinates. end_points: name -> (body,
+    local point) tracked by the reward. racket_head: (body, local point) or None.
+    contact_frame: reference frame of ball contact (serve) or release (pitch)."""
+
+    name: str
+    sim: mujoco.MjModel
+    kin: mujoco.MjModel
+    ref: Reference
+    end_points: dict[str, tuple[str, np.ndarray]]
+    racket_head: tuple[str, np.ndarray] | None
+    contact_frame: int
+    mass_kg: float
+
+
+def _apply_floors(ceilings: dict[str, float], mass_kg: float) -> dict[str, float]:
+    out = {}
+    for dof, tau in ceilings.items():
+        floor = 0.0
+        for keys, per_kg in CEILING_FLOOR_NM_PER_KG.items():
+            if any(k in dof for k in keys):
+                floor = per_kg * mass_kg
+        out[dof] = max(tau, floor)
+    return out
+
+
+def bath_clip(
+    trial_id: int, sole: str = "spheres", condim: int = 3, sole_calib: str = "extremes"
+) -> Clip:
+    """A Bath serve as a tracking clip (right-handed player; racket on the right hand)."""
+    s = bath.load_trial(trial_id)
+    _, mass = bath_defaults(s.markers)
+    body, _ = fit_bath_body(s.markers, s.rate_hz, mass, TRACK_CUTOFF_HZ)
+    ankle = [body.model.joint(f"{side}_ankle_{a}").qposadr[0] for side in "rl" for a in "xyz"]
+    body.qpos[:, ankle] = lowpass(body.qpos[:, ankle], s.rate_hz, BATH_ANKLE_CUTOFF_HZ)
+    ref = Reference.from_qpos(body.model, body.qpos, s.rate_hz)
+    ceilings = _apply_floors(torque_ceilings_from_reference(body.model, ref), mass)
+    contacts = foot_contacts(
+        body.model,
+        body.qpos,
+        body.segments,
+        rate_hz=s.rate_hz if sole_calib == "standing" else None,
+    )
+    sim = build_sim_model(
+        body.segments, ceilings, contacts, SIM_TIMESTEP, f"bath_{trial_id}", sole=sole
+    )
+    _stabilise_hands(sim)
+    apply_joint_ranges(sim, ref.qpos)
+    set_sole_condim(sim, condim)
+    racket = next(x for x in body.segments if x.name == "racket")
+    seg = {x.name: x for x in body.segments}
+    end_points = {
+        "racket_head": ("racket", racket.end),
+        "r_hand": ("r_hand", seg["r_hand"].end), "l_hand": ("l_hand", seg["l_hand"].end),
+        "r_foot": ("r_foot", seg["r_foot"].end), "l_foot": ("l_foot", seg["l_foot"].end),
+        "head": ("head", seg["head"].end),
+    }  # fmt: skip
+    return Clip(f"bath_{trial_id}", sim, body.model, ref, end_points, ("racket", racket.end),
+                s.contact_frame, mass)  # fmt: skip
+
+
+def mound_slope(markers: np.ndarray, throws: str, foot_plant_frame: int) -> float:
+    """Ground slope s (floor z = -s y) from the heels: rear heel on the rubber in the first
+    30 frames, lead heel at foot plant. Marker height above the surface cancels.
+    markers: (T, 45, 3) world frame, metres (Driveline order)."""
+    rear, lead = ("R", "L") if throws == "R" else ("L", "R")
+    rh = markers[:30, driveline.MARKERS.index(f"{rear}HEE")]
+    lh = markers[foot_plant_frame, driveline.MARKERS.index(f"{lead}HEE")]
+    z_r, y_r = np.nanmedian(rh[:, 2]), np.nanmedian(rh[:, 1])
+    return float((z_r - lh[2]) / (lh[1] - y_r))
+
+
+def driveline_clip(
+    session_pitch: str, sole: str = "spheres", condim: int = 3, sole_calib: str = "extremes"
+) -> Clip:
+    """A Driveline pitch as a tracking clip. The ball is the throwing hand's end point
+    (decision 003); `contact_frame` is ball release (Driveline's BR event)."""
+    index = driveline.load_index()
+    row = index[index.session_pitch == session_pitch].iloc[0]
+    p = driveline.load_pitch(row)
+    ev = driveline.load_events().loc[session_pitch]
+    body = fit_driveline_body(p.markers, driveline.MARKERS, p.rate_hz, p.mass_kg,
+                              TRACK_CUTOFF_HZ, "ik", session_pitch)  # fmt: skip
+    ref = Reference.from_qpos(body.model, body.qpos, p.rate_hz)
+    ceilings = _apply_floors(torque_ceilings_from_reference(body.model, ref), p.mass_kg)
+    fp = int(round(ev.fp_100_time * p.rate_hz))
+    slope = mound_slope(p.markers, p.throws, fp)
+    contacts = foot_contacts(
+        body.model,
+        body.qpos,
+        body.segments,
+        ground_slope=slope,
+        rate_hz=p.rate_hz if sole_calib == "standing" else None,
+    )
+    sim = build_sim_model(body.segments, ceilings, contacts, SIM_TIMESTEP,
+                          f"driveline_{session_pitch}", floor_slope=slope, sole=sole)  # fmt: skip
+    _stabilise_hands(sim)
+    apply_joint_ranges(sim, ref.qpos)
+    set_sole_condim(sim, condim)
+    seg = {x.name: x for x in body.segments}
+    hand = "r_hand" if p.throws == "R" else "l_hand"
+    end_points = {
+        "ball": (hand, seg[hand].end),
+        "r_hand": ("r_hand", seg["r_hand"].end), "l_hand": ("l_hand", seg["l_hand"].end),
+        "r_foot": ("r_foot", seg["r_foot"].end), "l_foot": ("l_foot", seg["l_foot"].end),
+        "head": ("head", seg["head"].end),
+    }  # fmt: skip
+    release = int(round(ev.BR_time * p.rate_hz))
+    return Clip(f"driveline_{session_pitch}", sim, body.model, ref, end_points,
+                (hand, seg[hand].end), release, p.mass_kg)  # fmt: skip

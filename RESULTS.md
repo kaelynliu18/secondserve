@@ -11,3 +11,6 @@
 | 5 | Ranking stability across same-day captures | | | not yet measured | | | |
 | 6 | Sign accuracy on known-answer technique changes | | | not yet measured | | | |
 | 7 | Top-pick agreement with blind expert annotation vs generic checklist | | | not yet measured | | | |
+| 8 | Simulated tracking error vs kinematic reference, public serve and pitch | bath:39 | fraction of clip survived, no helper | 0.9799 fraction | f69a4d6 | 2026-10-13 | direct optimisation (decision 016), no helper, run bath_39_scored, code 4019d17; fell, so no joint error reported; over the completed part 10.3 deg (by thirds 4.8, 5.6, 14.8) |
+| 8 | Simulated tracking error vs kinematic reference, public serve and pitch | driveline:1031_2:spheres:3:standing | mean joint-angle error, no helper | 7.22 deg | d5a69f7 | 2026-10-13 | direct optimisation (decision 016), no helper, run driveline_1031_2_spheres_3_standing_scored, code 4019d17; ball-hand speed at release 22.5 vs 26.0 m/s; whole clip; by thirds 4.6, 8.1, 7.8 deg |
+| 9 | Simulated racket-head speed at contact vs kinematic reference | bath:39 | racket-head speed at contact, error | -6.017 % | f69a4d6 | 2026-10-13 | direct optimisation (decision 016), no helper, run bath_39_scored, code 4019d17; sim 29.4 vs ref 31.2 m/s; ball off the strings (analytic, e_A 0.4, not radar-checked) 31.8 vs 39.3 m/s |
