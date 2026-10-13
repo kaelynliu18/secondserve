@@ -255,10 +255,13 @@ def render_mesh_frames(
     distance: float = 4.0,
     floor: tuple[np.ndarray, np.ndarray] | None = None,
     labels: np.ndarray | None = None,
+    offsets: dict[int, np.ndarray] | None = None,
 ) -> list[np.ndarray]:
     """RGB frames of a skinned body. verts, ghost: (T, V, 3) world metres. rackets: per
     frame (butt (3,), head centre (3,), rotation (3, 3) with x the face normal) or None.
-    labels: (F,) clothing region per face (`mesh.clothing_labels`), or None for plain clay."""
+    labels: (F,) clothing region per face (`mesh.clothing_labels`), or None for plain clay.
+    offsets: region -> (V,) distance (m) that region stands off the skin
+    (`mesh.clothing_offsets`), so clothes are not painted on."""
     m, parts = mesh_scene_model(faces, verts[0], ghost is not None, floor, labels)
     w, h = size
     m.vis.global_.offwidth, m.vis.global_.offheight = max(w, 640), max(h, 480)
@@ -282,7 +285,9 @@ def render_mesh_frames(
         bn = _vertex_normals(verts[k], faces)
         for name, idx, _ in parts:
             if name != "ghost":
-                _set_mesh_vertices(m, name, verts[k][idx], bn[idx])
+                off = (offsets or {}).get(int(name[4:]))
+                v = verts[k][idx] if off is None else verts[k][idx] + off[idx, None] * bn[idx]
+                _set_mesh_vertices(m, name, v, bn[idx])
         if ghost is not None:
             # 1 cm outside its surface, so where twin and recording agree the ghost tints
             # the body evenly instead of the two surfaces flickering through each other.

@@ -326,3 +326,33 @@ def clothing_labels(model: Smplx, sleeve: float = 0.5, leg: float = 0.45) -> np.
     back = (c[:, 0] < jr[J["head"], 0] - 0.03) & (c[:, 2] > jr[J["head"], 2] - 0.02)
     lab[head & (crown | back)] = 4
     return lab
+
+
+def clothing_offsets(model: Smplx, labels: np.ndarray, sleeve: float = 0.5,
+                     leg: float = 0.45) -> dict[int, np.ndarray]:  # fmt: skip
+    """How far each clothing region stands off the skin, per vertex (V,) metres, keyed by
+    region (CLOTHES index): fabric hangs looser toward its hems, the shirt sits over the
+    shorts' waistband, and shoes get some bulk. Applied along the posed body's normals, so
+    the garments are loose shells that move with the body (not simulated cloth)."""
+    v = model.v_template
+    jr = model.rest_joints(np.zeros(model.shapedirs.shape[2]))
+    z = v[:, 2]
+    chest = jr[J["spine3"], 2]
+    waist = jr[J["pelvis"], 2] + 0.45 * (jr[J["spine1"], 2] - jr[J["pelvis"], 2])
+    dom = model.weights.argmax(axis=1)
+    out = {}
+    # Shirt: 1.5 cm at the chest, 4 cm at the hem; sleeves 1.5 cm at the shoulder, 4 at the hem.
+    shirt = 0.015 + 0.025 * np.clip((chest - z) / (chest - waist), 0.0, 1.0)
+    for s in "lr":
+        d = jr[J[f"{s}_elbow"]] - jr[J[f"{s}_shoulder"]]
+        t = np.clip((v - jr[J[f"{s}_shoulder"]]) @ d / (d @ d) / sleeve, 0.0, 1.0)
+        arm = dom == J[f"{s}_shoulder"]
+        shirt[arm] = 0.015 + 0.025 * t[arm]
+    out[CLOTHES.index("shirt")] = shirt
+    # Shorts: 2 cm at the waist, 5 cm at the leg hems.
+    hip_z = jr[J["l_hip"], 2]
+    hem_z = hip_z + leg * (jr[J["l_knee"], 2] - hip_z)
+    out[CLOTHES.index("shorts")] = 0.02 + 0.03 * np.clip((hip_z - z) / (hip_z - hem_z), 0.0, 1.0)
+    out[CLOTHES.index("shoes")] = np.full(len(v), 0.008)
+    out[CLOTHES.index("sole")] = np.full(len(v), 0.012)
+    return out

@@ -13,6 +13,7 @@ from secondserve.mesh import (
     J,
     Smplx,
     clothing_labels,
+    clothing_offsets,
     global_rotations,
     rest_frames,
 )
@@ -71,3 +72,13 @@ def test_clothing_regions_sit_on_the_right_body_parts(smplx: Smplx) -> None:
     assert (lab[seat] == regions["shorts"]).all()
     shoes = np.isin(lab, [regions["shoes"], regions["sole"]])
     assert np.isin(dom[shoes], [J[k] for k in ("l_ankle", "r_ankle", "l_foot", "r_foot")]).all()
+
+
+def test_clothes_hang_looser_toward_their_hems(smplx: Smplx) -> None:
+    off = clothing_offsets(smplx, clothing_labels(smplx))
+    jr = smplx.rest_joints(np.zeros(smplx.shapedirs.shape[2]))
+    z = smplx.v_template[:, 2]
+    shirt, shorts = off[CLOTHES.index("shirt")], off[CLOTHES.index("shorts")]
+    torso = smplx.weights.argmax(axis=1) == J["spine3"]
+    assert shirt[torso].min() >= 0.015 and shirt.max() <= 0.04 + 1e-9
+    assert shorts[z < jr[J["l_hip"], 2] - 0.15].mean() > shorts[z > jr[J["l_hip"], 2]].mean()

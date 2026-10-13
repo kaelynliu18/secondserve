@@ -24,7 +24,15 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 from train_tracker import load_clip  # noqa: E402
 
-from secondserve.mesh import MATCH, SMPLX_DIR, Smplx, calibrate, clothing_labels, retarget  # noqa: E402
+from secondserve.mesh import (  # noqa: E402
+    MATCH,
+    SMPLX_DIR,
+    Smplx,
+    calibrate,
+    clothing_labels,
+    clothing_offsets,
+    retarget,
+)
 from secondserve.paths import MEDIA_DIR  # noqa: E402
 from secondserve.render import render_frames, render_mesh_frames, save_gif  # noqa: E402
 
@@ -49,9 +57,11 @@ def mesh_frames(clip, q, ghost, racket, size):
             shift = joints[k, 21] - ours[k, w]  # SMPL-X right wrist minus ours
             rackets.append((butt + shift, butt + R @ racket[1] + shift, R))
     fl = clip.sim.geom("floor")
+    labels = clothing_labels(model)
     return render_mesh_frames(model.faces, verts, gverts, rackets, size=size,
                               floor=(fl.pos.copy(), fl.quat.copy()),
-                              labels=clothing_labels(model))  # fmt: skip
+                              labels=labels,
+                              offsets=clothing_offsets(model, labels))  # fmt: skip
 
 
 def main() -> None:
