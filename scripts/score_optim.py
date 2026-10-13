@@ -45,9 +45,12 @@ def main() -> None:
     t_contact = clip.contact_frame / clip.ref.rate_hz
     t = res["t"]
     past_contact = len(t) > 1 and t[-1] > t_contact
+    # A pitch clip passes the throwing hand as its "racket head" so the tip metrics work;
+    # only a serve has a racket and a ball to hit (row 9 is the serve's, decision 011).
+    serve = spec.startswith("bath")
 
     ball = {}
-    if clip.racket_head and past_contact:
+    if serve and past_contact:
         env = make_env(0, spec, meta["env"])
         if "contact_t" in res:  # physics-step states around contact (newer runs)
             ts, sim_q, sim_v = res["contact_t"], res["contact_qpos"], res["contact_qvel"]
@@ -76,6 +79,9 @@ def main() -> None:
            f"code {code}")  # fmt: skip
     err = s["joint_error_deg"]
     third = ", ".join(f"{x:.1f}" for x in s["joint_error_deg_by_third"])
+    sp = s.get("tip_speed_at_contact_mps", {})
+    if not serve and "sim" in sp:
+        tag += f"; ball-hand speed at release {sp['sim']:.1f} vs {sp['ref']:.1f} m/s"
     if complete:
         row8 = ("mean joint-angle error, no helper", err, "deg",
                 f"{tag}; whole clip; by thirds {third} deg")  # fmt: skip
@@ -85,8 +91,7 @@ def main() -> None:
                 f"{err:.1f} deg (by thirds {third})")  # fmt: skip
     print("row 8:", row8)
     row9 = None
-    sp = s.get("tip_speed_at_contact_mps", {})
-    if clip.racket_head and past_contact and "sim" in sp:
+    if serve and past_contact and "sim" in sp:
         e9 = sp["sim"] / sp["ref"] - 1
         note = f"{tag}; sim {sp['sim']:.1f} vs ref {sp['ref']:.1f} m/s"
         if ball:
