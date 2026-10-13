@@ -55,3 +55,6 @@ wandb/
 
 # Superseded experiment clips, kept locally only
 media/archive/
+
+# MuJoCo warning log, written at runtime
+MUJOCO_LOG.TXT
