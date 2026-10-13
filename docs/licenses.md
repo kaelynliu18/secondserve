@@ -8,6 +8,9 @@ work around a gate.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Bath tennis serve dataset (Durlind et al. 2025), DOI 10.15125/BATH-01454 | Dataset, marker mocap | M1-M3 serve tracking | CC BY 4.0 | Yes, with attribution | No | https://researchdata.bath.ac.uk/1454/ | `data/public/bath_serve/raw/` |
 | Driveline OpenBiomechanics, pitching | Dataset, marker mocap + force plates | M1-M3 pitch tracking, row 3 | Data: CC BY-NC-SA 4.0 + exclusion for pro sports orgs and financial firms; code: MIT. ShareAlike: published derivatives of the data carry the same licence | No | GitHub login for the download script | https://github.com/drivelineresearch/openbiomechanics | `data/public/driveline/` (pitching C3D, force plate, joint angles) |
+| SMPL-X v1.0 (Pavlakos et al. 2019), neutral, male and female body models | Model, parametric body mesh | Display mesh for the twin (renders, viewer); body shape fit at M4 | SMPL-X Model License: non-commercial scientific research, education and artistic projects; no redistribution of the model files | No: a commercial licence is needed from Meshcapade / Max Planck before any paid product | Yes, registration and licence acceptance by the user | https://smpl-x.is.tue.mpg.de | `data/models/smplx/` (`SMPLX_*.npz`) |
 
 Both downloaded 2026-10-10. Terms read from the source pages on 2026-10-10; Driveline's
-`LICENSE-DATA.md` was re-read at download.
+`LICENSE-DATA.md` was re-read at download. SMPL-X downloaded by the user on 2026-10-13. Its
+licence also forbids publishing the model files, so meshes rendered from it may appear in
+`media/` but the `.npz` files and any exported mesh assets stay out of git.
