@@ -8,11 +8,12 @@ Retargeting. Our segment frames (`athlete/segments.py`) share one convention: x 
 y to the subject's left, z along the segment toward its proximal end. For each SMPL-X bone
 we build the frame our segment would have in SMPL-X's rest pose (T-pose, palms down), from
 the rest joint positions and that convention; the bone's global rotation at time t is then
-our segment rotation times the inverse of that rest frame. Bones we lack (mid-spine, neck,
-collars, fingers) are interpolated or held at a relaxed pose. Body proportions (10 shape
-coefficients) are fitted to our segment lengths, and the mesh is placed so its hip-centre
-midpoint sits on our pelvis origin. The mesh therefore inherits our joint angles exactly;
-it does not feed back into the physics.
+our segment rotation times the inverse of that rest frame. Trunk and head rest frames are
+calibrated on a standing pose instead (`standing_rest`). Bones we lack (the three spine
+joints, neck, collars, fingers) are interpolated or held at a relaxed pose. Body
+proportions (a few shape coefficients) are fitted to our joint centres, and the mesh is
+placed so its hip-centre midpoint sits on our pelvis origin. The limbs therefore inherit
+our joint angles exactly; the mesh does not feed back into the physics.
 
 Frames: everything here is in our world frame (z up, metres) unless a name says `smpl`.
 SMPL-X's own frame is x left, y up, z forward; W maps it to ours (body facing +x).
@@ -46,7 +47,6 @@ FWD, DOWN = np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, -1.0])
 # palm side, which faces down in SMPL-X's rest pose.
 BONES = {
     "pelvis": ("pelvis", ("spine1", "pelvis"), FWD),
-    "lumbar": ("spine1", ("spine2", "spine1"), FWD),
     "thorax": ("spine3", ("neck", "spine3"), FWD),
     "head": ("head", None, FWD),  # x-primary (face direction), level in the rest pose
     **{f"{s}_thigh": (f"{s}_hip", (f"{s}_hip", f"{s}_knee"), FWD) for s in "lr"},
@@ -57,7 +57,10 @@ BONES = {
     **{f"{s}_hand": (f"{s}_wrist", (f"{s}_wrist", f"{s}_middle1"), DOWN) for s in "lr"},
 }
 # Bones without a segment: (SMPL-X joint, segment A, segment B, fraction from A to B).
-BLENDED = [("spine2", "lumbar", "thorax", 0.5), ("neck", "thorax", "head", 0.5)]
+# The spine bends evenly from pelvis to thorax (our lumbar segment is not used: driving
+# SMPL-X's spine joints from two differently defined trunk segments kinked the ribcage).
+BLENDED = [("spine1", "pelvis", "thorax", 1 / 3), ("spine2", "pelvis", "thorax", 2 / 3),
+           ("neck", "thorax", "head", 0.5)]  # fmt: skip
 FOLLOW = {"l_collar": "thorax", "r_collar": "thorax", "l_foot": "l_foot", "r_foot": "r_foot",
           "jaw": "head", "l_eye": "head", "r_eye": "head"}  # fmt: skip
 # Joint correspondences (SMPL-X joint, our body whose origin is that joint centre), used for
@@ -197,21 +200,31 @@ def body_frames(m: mujoco.MjModel, qpos: np.ndarray) -> tuple[dict, dict]:
     return R, P
 
 
-TWEAKED = ("pelvis", "lumbar", "thorax", "head")
-
-
 @dataclass
 class Fit:
-    """Body shape (n_betas,) and fixed rest-frame corrections (segment -> rotation vector, rad)
-    that place SMPL-X's joints on ours. err_cm: mean joint error over the calibration poses."""
+    """Body shape (n_betas,) and the rest frame of each segment (segment -> (3, 3)) used for
+    retargeting. err_cm: mean joint error over the calibration poses."""
 
     betas: np.ndarray
-    tweak: dict[str, np.ndarray]
+    rest: dict[str, np.ndarray]
     err_cm: float
 
 
-def _placed_joints(model, betas, tweak, R, P, k):
-    rest = rest_frames(model, betas, tweak)
+def standing_rest(model: Smplx, betas: np.ndarray, pelvis_tweak: np.ndarray,
+                  R0: dict[str, np.ndarray]) -> dict[str, np.ndarray]:  # fmt: skip
+    """Rest frames with the trunk and head calibrated on a standing pose R0 (segment ->
+    (3, 3)): there the thorax is given the pelvis's rotation and the head the thorax's, so a
+    person standing upright gets a straight SMPL-X spine and neck. Our trunk and head frames
+    are defined from markers differently from SMPL-X's joints (about 40 degrees apart), so
+    matching them by geometry bent the spine. pelvis_tweak: rotation vector (rad) applied to
+    the pelvis rest frame."""
+    rest = rest_frames(model, betas, {"pelvis": pelvis_tweak})
+    rest["thorax"] = rest["pelvis"] @ R0["pelvis"].T @ R0["thorax"]
+    rest["head"] = rest["thorax"] @ R0["thorax"].T @ R0["head"]
+    return rest
+
+
+def _placed_joints(model, betas, rest, R, P, k):
     glob = global_rotations(model, rest, {s: R[s][k] for s in R})
     jr = model.rest_joints(betas)
     root = P["pelvis"][k] - glob[0] @ (0.5 * (jr[J["l_hip"]] + jr[J["r_hip"]]) - jr[J["pelvis"]])
@@ -219,40 +232,37 @@ def _placed_joints(model, betas, tweak, R, P, k):
 
 
 def calibrate(model: Smplx, m: mujoco.MjModel, qpos: np.ndarray, n: int = 12) -> Fit:
-    """Fit shape and trunk/head rest-frame corrections so SMPL-X's joint centres match ours
-    (MATCH) over `n` poses spread through `qpos` (T, nq). Least squares, with penalties
-    keeping the shape near the population mean (coefficients are in standard deviations)
-    and the corrections small. Our neck point (C7-clavicle midpoint) sits lower than
-    SMPL-X's neck joint, so it is weighted down."""
+    """Fit body shape and the pelvis's rest-frame tilt so SMPL-X's joint centres match ours
+    (MATCH) over `n` poses spread through `qpos` (T, nq); trunk and head are calibrated on
+    the first pose, which must be a standing one (`standing_rest`). Least squares, with
+    penalties keeping the shape near the population mean (coefficients are in standard
+    deviations) and the pelvis correction small. Our neck point (C7-clavicle midpoint)
+    sits lower than SMPL-X's neck joint, so it is weighted down."""
     sample = qpos[np.linspace(0, len(qpos) - 1, n).astype(int)]
     R, P = body_frames(m, sample)
+    R0 = {s: R[s][0] for s in R}
     ours = np.stack([P[seg] for _, seg in MATCH], axis=1)
     idx = [J[sj] for sj, _ in MATCH]
     nb = model.shapedirs.shape[2]
-
-    def unpack(x):
-        return x[:nb], {seg: x[nb + 3 * i : nb + 3 * i + 3] for i, seg in enumerate(TWEAKED)}
-
     w = np.array([0.3 if sj == "neck" else 1.0 for sj, _ in MATCH])[:, None]
 
     def resid(x):
-        betas, tweak = unpack(x)
-        r = [(w * (_placed_joints(model, betas, tweak, R, P, k)[idx] - ours[k])).ravel()
+        rest = standing_rest(model, x[:nb], x[nb:], R0)
+        r = [(w * (_placed_joints(model, x[:nb], rest, R, P, k)[idx] - ours[k])).ravel()
              for k in range(len(sample))]  # fmt: skip
-        return np.r_[np.concatenate(r), 0.05 * betas, 0.1 * x[nb:]]
+        return np.r_[np.concatenate(r), 0.15 * x[:nb], 0.1 * x[nb:]]
 
-    sol = least_squares(resid, np.zeros(nb + 3 * len(TWEAKED)))
-    betas, tweak = unpack(sol.x)
+    sol = least_squares(resid, np.zeros(nb + 3))
     err = np.linalg.norm(sol.fun[: -len(sol.x)].reshape(-1, 3), axis=1).mean() * 100
-    return Fit(betas, tweak, float(err))
+    betas = sol.x[:nb]
+    return Fit(betas, standing_rest(model, betas, sol.x[nb:], R0), float(err))
 
 
 def retarget(model: Smplx, fit: Fit, m: mujoco.MjModel, qpos: np.ndarray):
     """Mesh for each pose of our body. qpos (T, nq). Returns vertices (T, V, 3), SMPL-X
     joints (T, 55, 3) and our matching joint centres (T, len(MATCH), 3), world, metres."""
     R, P = body_frames(m, qpos)
-    betas = fit.betas
-    rest = rest_frames(model, betas, fit.tweak)
+    betas, rest = fit.betas, fit.rest
     jr = model.rest_joints(betas)
     hip_mid_rest = 0.5 * (jr[J["l_hip"]] + jr[J["r_hip"]]) - jr[J["pelvis"]]
     verts, joints = [], []

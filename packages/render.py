@@ -262,7 +262,10 @@ def render_mesh_frames(
         # live context (mjr_uploadMesh) stopped MuJoCo's built-in shapes from drawing.
         _set_mesh_vertices(m, "body", verts[k], faces)
         if ghost is not None:
-            _set_mesh_vertices(m, "ghost", ghost[k], faces)
+            # 1 cm outside its surface, so where twin and recording agree the ghost tints
+            # the body evenly instead of the two surfaces flickering through each other.
+            gn = _vertex_normals(ghost[k], faces)
+            _set_mesh_vertices(m, "ghost", ghost[k] + 0.01 * gn, faces)
         r = mujoco.Renderer(m, h, w)
         cam.lookat[:] = (follow[k, 0], follow[k, 1], 1.15)
         cam.azimuth = azimuth[0] + (azimuth[1] - azimuth[0]) * k / max(T - 1, 1)
