@@ -1,8 +1,9 @@
 # Media
 
 One short clip or plot per pipeline stage. In the stick-figure simulation clips, lines are the
-simulated body and dots are the recording. In the shaded 3D clips (`m3_twin_*`), the solid
-body is the simulated twin and the translucent blue body is the recording.
+simulated body and dots are the recording. In the 3D clips (`m3_twin_*`), the solid body is the
+simulated twin and the translucent blue body is the recording, both drawn as an SMPL-X body
+mesh (non-commercial licence, `docs/licenses.md`) driven by the twin's joint angles.
 
 | File | Stage | Shows |
 | --- | --- | --- |

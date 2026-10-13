@@ -134,7 +134,7 @@ def render_frames(
             lt.type = mujoco.mjtLightType.mjLIGHT_DIRECTIONAL
             scn.nlight += 1
         frames.append(_background(r.render()))
-    r.close()
+        r.close()
     return frames
 
 
@@ -156,3 +156,132 @@ def save_gif(frames: list[np.ndarray], path: Path, fps: float) -> Path:
     imgs[0].save(path, save_all=True, append_images=imgs[1:], duration=int(1000 / fps),
                  loop=0, optimize=True)  # fmt: skip
     return path
+
+
+# -- SMPL-X mesh body (secondserve.mesh) -------------------------------------------------
+BODY_RGBA = (0.80, 0.62, 0.50, 1.0)  # warm matte "clay", until the M7 viewer's look
+MESH_GHOST = (0.45, 0.70, 1.0, 0.22)
+HANDLE_RGBA = (0.1, 0.1, 0.12, 1.0)
+
+
+def _vertex_normals(v: np.ndarray, f: np.ndarray) -> np.ndarray:
+    n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    out = np.zeros_like(v)
+    for i in range(3):
+        np.add.at(out, f[:, i], n)
+    return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
+
+
+def mesh_scene_model(
+    faces: np.ndarray, v0: np.ndarray, ghost: bool,
+    floor: tuple[np.ndarray, np.ndarray] | None = None,
+) -> mujoco.MjModel:  # fmt: skip
+    """Display-only model: a floor (pos, quat; level at z = 0 by default, or copied from the
+    simulation model so a pitching mound keeps its slope) and one or two deformable body
+    meshes (the second is the ghost). Mesh vertices are written in world coordinates each
+    frame (`_set_mesh_vertices`)."""
+    s = mujoco.MjSpec()
+    mat = s.add_material()
+    mat.name, mat.specular, mat.shininess, mat.rgba = "clay", 0.3, 0.4, BODY_RGBA
+    fl = s.worldbody.add_geom()
+    fl.type, fl.size, fl.rgba = mujoco.mjtGeom.mjGEOM_PLANE, [30, 30, 0.1], FLOOR
+    if floor is not None:
+        fl.pos, fl.quat = floor[0], floor[1]
+    for name in ("body", "ghost") if ghost else ("body",):
+        me = s.add_mesh()
+        me.name, me.uservert, me.userface = name, v0.ravel(), faces.ravel()
+        g = s.worldbody.add_geom()
+        g.name, g.type, g.meshname = name, mujoco.mjtGeom.mjGEOM_MESH, name
+        g.contype = g.conaffinity = 0
+        if name == "body":
+            g.material = "clay"
+        else:
+            g.rgba = MESH_GHOST
+    m = s.compile()
+    for name in ("body", "ghost") if ghost else ("body",):
+        g = m.geom(name).id
+        m.geom_pos[g], m.geom_quat[g] = 0.0, (1, 0, 0, 0)  # vertices are given in world
+        m.geom_rbound[g] = 10.0
+    m.vis.quality.shadowsize = 4096
+    m.vis.headlight.ambient[:] = 0.35
+    m.vis.headlight.diffuse[:] = 0.45
+    m.stat.extent, m.stat.center = 3.0, v0.mean(axis=0)
+    return m
+
+
+def _set_mesh_vertices(m, name: str, v: np.ndarray, f: np.ndarray) -> None:
+    """Write world-frame vertices (V, 3) and their normals into mesh `name` of model m."""
+    mid = m.mesh(name).id
+    a, n = m.mesh_vertadr[mid], m.mesh_vertnum[mid]
+    m.mesh_vert[a : a + n] = v
+    na = m.mesh_normaladr[mid]
+    m.mesh_normal[na : na + n] = _vertex_normals(v, f)
+
+
+def _add_capsule(scn, a, b, radius, rgba) -> None:
+    if scn.ngeom >= scn.maxgeom:
+        return
+    g = scn.geoms[scn.ngeom]
+    mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3),
+                        np.eye(3).ravel(), np.asarray(rgba, np.float32))  # fmt: skip
+    mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_CAPSULE, radius, a, b)
+    scn.ngeom += 1
+
+
+def render_mesh_frames(
+    faces: np.ndarray,
+    verts: np.ndarray,
+    ghost: np.ndarray | None = None,
+    rackets: list[tuple[np.ndarray, np.ndarray, np.ndarray]] | None = None,
+    size: tuple[int, int] = (480, 480),
+    azimuth: tuple[float, float] = (120.0, 170.0),
+    elevation: float = -10.0,
+    distance: float = 4.0,
+    floor: tuple[np.ndarray, np.ndarray] | None = None,
+) -> list[np.ndarray]:
+    """RGB frames of a skinned body. verts, ghost: (T, V, 3) world metres. rackets: per
+    frame (butt (3,), head centre (3,), rotation (3, 3) with x the face normal) or None."""
+    m = mesh_scene_model(faces, verts[0], ghost is not None, floor)
+    w, h = size
+    m.vis.global_.offwidth, m.vis.global_.offheight = max(w, 640), max(h, 480)
+    d = mujoco.MjData(m)
+    mujoco.mj_forward(m, d)
+    cam = mujoco.MjvCamera()
+    cam.type = mujoco.mjtCamera.mjCAMERA_FREE
+    cam.distance, cam.elevation = distance, elevation
+    pelvis = verts.mean(axis=1)[:, :2]
+    k_s = max(1, len(verts) // 15)
+    pad = np.pad(pelvis, ((k_s, k_s), (0, 0)), mode="edge")
+    follow = np.stack([np.convolve(pad[:, j], np.ones(k_s) / k_s, "same")[k_s:-k_s]
+                       for j in range(2)], 1)  # fmt: skip
+    centre = verts[:, :, :2].mean(axis=(0, 1))
+    frames = []
+    T = len(verts)
+    for k in range(T):
+        # A fresh context per frame uploads the moved mesh: re-uploading one mesh into a
+        # live context (mjr_uploadMesh) stopped MuJoCo's built-in shapes from drawing.
+        _set_mesh_vertices(m, "body", verts[k], faces)
+        if ghost is not None:
+            _set_mesh_vertices(m, "ghost", ghost[k], faces)
+        r = mujoco.Renderer(m, h, w)
+        cam.lookat[:] = (follow[k, 0], follow[k, 1], 1.15)
+        cam.azimuth = azimuth[0] + (azimuth[1] - azimuth[0]) * k / max(T - 1, 1)
+        r.update_scene(d, cam)
+        scn = r.scene
+        if rackets is not None and rackets[k] is not None:
+            butt, head, R = rackets[k]
+            neck = head - (RACKET_RIM[2] + 0.005) * (head - butt) / np.linalg.norm(head - butt)
+            _add_capsule(scn, butt, neck, 0.014, HANDLE_RGBA)
+            _add_ellipsoid(scn, head, R, RACKET_RIM, (0.08, 0.08, 0.1, 1.0))
+            _add_ellipsoid(scn, head, R, RACKET_STRINGS, (0.9, 0.92, 0.55, 0.85))
+        if scn.nlight < len(scn.lights):
+            lt = scn.lights[scn.nlight]
+            lt.pos[:] = (centre[0] + 2.0, centre[1] + 3.0, 6.0)
+            lt.dir[:] = -np.array([2.0, 3.0, 5.0]) / np.linalg.norm([2.0, 3.0, 5.0])
+            lt.diffuse[:], lt.ambient[:], lt.specular[:] = 0.6, 0.0, 0.2
+            lt.castshadow = 1
+            lt.type = mujoco.mjtLightType.mjLIGHT_DIRECTIONAL
+            scn.nlight += 1
+        frames.append(_background(r.render()))
+        r.close()
+    return frames

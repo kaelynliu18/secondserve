@@ -3,8 +3,13 @@
 Usage:
     uv run python scripts/render_twin.py --clip bath:39 --run runs/optim/bath_39_scored
     uv run python scripts/render_twin.py --clip bath:39            # the recording alone
+    uv run python scripts/render_twin.py --clip bath:39 --capsules # the capsule mannequin
 
-Writes media/m3_twin_<clip>[_<tag>].gif. Slow motion: --slow times slower than real time.
+The body is the SMPL-X mesh (`secondserve.mesh`) when `data/models/smplx/` has the model,
+otherwise the capsule mannequin. The mesh's shape and trunk alignment are calibrated on the
+recording, and the racket is drawn in the mesh's hand (it can sit a few centimetres from
+the simulated hand; the physics is unchanged). Writes media/m3_twin_<clip>[_<tag>].gif.
+Slow motion: --slow times slower than real time.
 """
 
 from __future__ import annotations
@@ -13,13 +18,39 @@ import argparse
 import sys
 from pathlib import Path
 
+import mujoco
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 from train_tracker import load_clip  # noqa: E402
 
+from secondserve.mesh import MATCH, SMPLX_DIR, Smplx, calibrate, retarget  # noqa: E402
 from secondserve.paths import MEDIA_DIR  # noqa: E402
-from secondserve.render import render_frames, save_gif  # noqa: E402
+from secondserve.render import render_frames, render_mesh_frames, save_gif  # noqa: E402
+
+
+def mesh_frames(clip, q, ghost, racket, size):
+    """Frames with the SMPL-X body; the racket follows the mesh's right hand."""
+    model = Smplx.load()
+    fit = calibrate(model, clip.sim, clip.ref.qpos)
+    print(f"SMPL-X fit: mean joint error {fit.err_cm:.1f} cm over the calibration poses")
+    verts, joints, ours = retarget(model, fit, clip.sim, q)
+    gverts = None if ghost is None else retarget(model, fit, clip.sim, ghost)[0]
+    rackets = None
+    if racket:
+        d = mujoco.MjData(clip.sim)
+        w = [i for i, (sj, _) in enumerate(MATCH) if sj == "r_wrist"][0]
+        rackets = []
+        for k, qk in enumerate(q):
+            d.qpos[:] = qk
+            mujoco.mj_kinematics(clip.sim, d)
+            R = d.body(racket[0]).xmat.reshape(3, 3)
+            butt = d.body(racket[0]).xpos.copy()
+            shift = joints[k, 21] - ours[k, w]  # SMPL-X right wrist minus ours
+            rackets.append((butt + shift, butt + R @ racket[1] + shift, R))
+    fl = clip.sim.geom("floor")
+    return render_mesh_frames(model.faces, verts, gverts, rackets, size=size,
+                              floor=(fl.pos.copy(), fl.quat.copy()))  # fmt: skip
 
 
 def main() -> None:
@@ -30,6 +61,7 @@ def main() -> None:
     p.add_argument("--fps", type=float, default=30.0)
     p.add_argument("--size", type=int, default=420)
     p.add_argument("--tag", default="")
+    p.add_argument("--capsules", action="store_true", help="capsule mannequin, not SMPL-X")
     a = p.parse_args()
     clip = load_clip(a.clip)
     racket = clip.racket_head if a.clip.startswith("bath") else None  # pitch: hand, not racket
@@ -44,9 +76,11 @@ def main() -> None:
     # One frame per 1 / (fps x slow) s of motion, so playback is `slow` times real time.
     keep = np.searchsorted(t, np.arange(t[0], t[-1], 1.0 / (a.fps * a.slow)))
     keep = np.unique(np.clip(keep, 0, len(t) - 1))
-    frames = render_frames(clip.sim, q[keep], racket=racket,
-                           ghost=None if ghost is None else ghost[keep],
-                           size=(a.size, a.size))  # fmt: skip
+    g = None if ghost is None else ghost[keep]
+    if a.capsules or not (SMPLX_DIR / "SMPLX_NEUTRAL.npz").exists():
+        frames = render_frames(clip.sim, q[keep], racket=racket, ghost=g, size=(a.size, a.size))
+    else:
+        frames = mesh_frames(clip, q[keep], g, racket, (a.size, a.size))
     name = f"m3_twin_{a.clip.split(':')[0]}{('_' + a.tag) if a.tag else ''}.gif"
     print(save_gif(frames, MEDIA_DIR / name, a.fps))
 
