@@ -8,7 +8,9 @@ Writes runs/optim/<clip>_<tag>/ (not in git): result.npz (t, qpos, joint_mse, pe
 meta.json (settings, per-window costs, summary). Summary: share of the window completed,
 joint-angle error (deg) overall and by thirds, kinetic-chain timing (time of peak angular
 speed of pelvis, thorax, upper arm, forearm, hand on the hitting side, simulated vs recorded,
-within 0.3 s before contact to 0.1 s after) and racket-head (or ball-hand) speed at contact.
+within 0.3 s before contact to 0.1 s after) and racket-head (or ball-hand) speed at contact
+(joint velocities through the body Jacobian at the physics step, from replaying the window
+that covers contact; result.npz keeps those states as contact_t/qpos/qvel).
 A stick-figure clip goes to media/ with --gif.
 """
 
@@ -28,13 +30,34 @@ from train_tracker import load_clip, make_env, parse_env  # noqa: E402
 
 from secondserve.paths import MEDIA_DIR  # noqa: E402
 from secondserve.plots import animate_stick  # noqa: E402
-from secondserve.sim.optim import OptimConfig, optimise_clip  # noqa: E402
+from secondserve.results import git_state  # noqa: E402
+from secondserve.sim.hit import racket_at_contact  # noqa: E402
+from secondserve.sim.optim import OptimConfig, fine_replay, optimise_clip  # noqa: E402
 
 CHAIN = ("pelvis", "thorax", "{s}_upper_arm", "{s}_forearm", "{s}_hand")
 
 
-def summarise(clip, env, res: dict, t_start: float, t_end: float) -> dict:
-    """Metrics of the stitched rollout against the recording (see module docstring)."""
+def contact_states(env, clip, res: dict, knots: int) -> dict | None:
+    """Physics-step states (t, qpos, qvel) within 20 ms of contact, from replaying the window
+    that covers it, or None if the run did not get there. Checks the replay reproduces the
+    saved control-step states."""
+    tc = clip.contact_frame / clip.ref.rate_hz
+    t = res["t"]
+    if not len(t) or t[-1] < tc + 0.02:
+        return None
+    w = [w for w in res["windows"] if w["t0"] <= tc - 0.02][-1]
+    tf, qf, vf = fine_replay(env, w, knots, tc - 0.02, tc + 0.02)
+    k = int(np.argmin(np.abs(t - tc)))
+    j = int(np.argmin(np.abs(tf - t[k])))
+    if abs(tf[j] - t[k]) < 1e-6 and not np.allclose(qf[j], res["qpos"][k], atol=1e-8):
+        raise RuntimeError("fine replay does not reproduce the optimised rollout")
+    return {"t": tf, "qpos": qf, "qvel": vf}
+
+
+def summarise(clip, env, res: dict, t_start: float, t_end: float,
+              fine: dict | None = None) -> dict:  # fmt: skip
+    """Metrics of the stitched rollout against the recording (see module docstring). Racket
+    speed at contact uses `fine` (physics-step states around contact) when given."""
     m = env.m
     t, qs = res["t"], res["qpos"]
     err = np.degrees(np.sqrt(res["joint_mse"]))
@@ -44,7 +67,7 @@ def summarise(clip, env, res: dict, t_start: float, t_end: float) -> dict:
     chain = [c.format(s=side) for c in CHAIN]
     tc = clip.contact_frame / clip.ref.rate_hz
     d, rd = mujoco.MjData(m), mujoco.MjData(m)
-    sim_w, ref_w, sim_tip, ref_tip = [], [], [], []
+    sim_w, ref_w = [], []
     for k, tk in enumerate(t):
         q_r, v_r = env._ref_state(tk)
         for data, q, v in ((d, qs[k], res["qvel"][k]), (rd, q_r, v_r)):
@@ -59,8 +82,6 @@ def summarise(clip, env, res: dict, t_start: float, t_end: float) -> dict:
             row_r.append(np.linalg.norm(w[:3]))
         sim_w.append(row_s)
         ref_w.append(row_r)
-        for data, out in ((d, sim_tip), (rd, ref_tip)):
-            out.append(data.body(tip[0]).xpos + data.body(tip[0]).xmat.reshape(3, 3) @ tip[1])
     sim_w, ref_w = np.array(sim_w), np.array(ref_w)
     near = (t >= tc - 0.3) & (t <= tc + 0.1)
     chain_t = {}
@@ -70,11 +91,14 @@ def summarise(clip, env, res: dict, t_start: float, t_end: float) -> dict:
             chain_t[b] = {"sim_s": float(tn[np.argmax(sim_w[near, j])]),
                           "ref_s": float(tn[np.argmax(ref_w[near, j])])}  # fmt: skip
     speed = {}
-    if len(t) > 2 and t[0] < tc < t[-1]:
-        k = int(np.argmin(np.abs(t - tc)))
-        for name, p in (("sim", np.array(sim_tip)), ("ref", np.array(ref_tip))):
-            v = np.linalg.norm(np.diff(p, axis=0), axis=1) / np.diff(t)
-            speed[name] = float(v[max(k - 1, 0) : k + 1].max())
+    src = fine or (res if len(t) > 3 and t[1] < tc < t[-2] else None)
+    if src is not None:
+        ts = src["t"]
+        ref_q = np.array([env._ref_state(tk)[0] for tk in ts])
+        ref_v = np.array([env._ref_state(tk)[1] for tk in ts])
+        for name, q, v in (("sim", src["qpos"], src["qvel"]), ("ref", ref_q, ref_v)):
+            r = racket_at_contact(m, q, ts, tc, *tip, qvel=v)
+            speed[name] = float(np.linalg.norm(r.velocity))
     span = t_end - t_start
     return {
         "completed": float((t[-1] - t_start) / span) if len(t) else 0.0,
@@ -102,6 +126,7 @@ def main() -> None:
     p.add_argument("--tag", default="")
     p.add_argument("--gif", action="store_true")
     a = p.parse_args()
+    commit, dirty = git_state()
     env_kw = parse_env(a.env)
     clip = load_clip(a.clip)
     env = make_env(a.seed, a.clip, env_kw)
@@ -113,14 +138,17 @@ def main() -> None:
     out = Path("runs/optim") / (a.clip.replace(":", "_") + (f"_{a.tag}" if a.tag else ""))
     out.mkdir(parents=True, exist_ok=True)
     res = optimise_clip(env, cfg, t_start, t_end, log=lambda s: print(s, flush=True))
-    summary = summarise(clip, env, res, t_start, t_end)
+    fine = contact_states(env, clip, res, cfg.knots)
+    summary = summarise(clip, env, res, t_start, t_end, fine)
     print(json.dumps(summary, indent=2))
-    np.savez(out / "result.npz", t=res["t"], qpos=res["qpos"], joint_mse=res["joint_mse"],
-             pelvis_err=res["pelvis_err"])  # fmt: skip
+    np.savez(out / "result.npz", t=res["t"], qpos=res["qpos"], qvel=res["qvel"],
+             joint_mse=res["joint_mse"], pelvis_err=res["pelvis_err"],
+             **({f"contact_{k}": v for k, v in fine.items()} if fine else {}))  # fmt: skip
     windows = [{k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in w.items()}
                for w in res["windows"]]  # fmt: skip
     meta = {"clip": a.clip, "env": env_kw, "optim": asdict(cfg), "start": a.start, "end": a.end,
-            "summary": summary, "windows": windows}  # fmt: skip
+            "commit": commit, "dirty": dirty, "summary": summary,
+            "windows": windows}  # fmt: skip
     (out / "meta.json").write_text(json.dumps(meta, indent=1, default=float))
     if a.gif and len(res["t"]):
         m, d, rd = env.m, mujoco.MjData(env.m), mujoco.MjData(env.m)

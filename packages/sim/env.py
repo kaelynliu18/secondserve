@@ -143,6 +143,8 @@ class TrackingEnv:
         self.n_act = len(self.joint_dofs)
         self.time = 0.0
         self._fails: list[float] = []  # recent fall times, seconds (last 200)
+        # Set to a list to record (time s, qpos, qvel) after every physics step.
+        self.substep_log: list | None = None
         self._ref_d = mujoco.MjData(model)
         self._soles = {g for g in range(model.ngeom) if model.geom_group[g] == 2}
         self._floor = next((g for g in range(model.ngeom) if model.geom(g).name == "floor"), None)
@@ -310,6 +312,11 @@ class TrackingEnv:
             self.d.qfrc_applied[:] = 0.0
             self.d.qfrc_applied[self.root] = helper
             mujoco.mj_step(self.m, self.d)
+            if self.substep_log is not None:
+                self.substep_log.append(
+                    (self.time + (k + 1) * self.m.opt.timestep, self.d.qpos.copy(),
+                     self.d.qvel.copy())
+                )  # fmt: skip
         self.time = t_next
         self.helper_used = helper
         if self._bad_count() > bad_before:

@@ -122,6 +122,23 @@ def rollout(
             "joint_mse": np.array(jerr), "pelvis_err": np.array(perr), "fell": fell}  # fmt: skip
 
 
+def fine_replay(
+    env: TrackingEnv, window: dict, knots: int, t_lo: float, t_hi: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:  # fmt: skip
+    """Replay one optimised window (an entry of `optimise_clip`'s "windows") and return the
+    physics-step states between t_lo and t_hi: t (N,) s, qpos (N, nq), qvel (N, nv). Used where
+    the control rate is too coarse, such as racket speed at ball contact."""
+    acts = actions(np.asarray(window["x"]), env.n_act, knots, window["n_steps"])
+    env.substep_log = []
+    try:
+        rollout(env, window["t0"], np.asarray(window["q0"]), np.asarray(window["v0"]), acts)
+        log = [s for s in env.substep_log if t_lo - 1e-9 <= s[0] <= t_hi + 1e-9]
+    finally:
+        env.substep_log = None
+    return (np.array([s[0] for s in log]), np.array([s[1] for s in log]),
+            np.array([s[2] for s in log]))  # fmt: skip
+
+
 def window_cost(out: dict, n_steps: int, cfg: OptimConfig) -> float:
     done = len(out["joint_mse"]) / n_steps
     if not len(out["joint_mse"]):
@@ -158,7 +175,8 @@ def optimise_clip(
         out = rollout(env, t0, q0, v0, actions(x, env.n_act, cfg.knots, n_steps))
         keep = {k: (v[:n_keep] if isinstance(v, np.ndarray) else v) for k, v in out.items()}
         parts.append(keep)
-        sols.append({"t0": t0, "n_steps": n_steps, "x": x, "cost": fx, "cost_zero": f0})
+        sols.append({"t0": t0, "q0": q0, "v0": v0, "n_steps": n_steps, "x": x, "cost": fx,
+                     "cost_zero": f0})  # fmt: skip
         err = np.degrees(np.sqrt(np.mean(keep["joint_mse"]))) if len(keep["joint_mse"]) else np.nan
         log(f"window {t0:.3f}-{t0 + win:.3f} s: cost {f0:.4f} -> {fx:.4f}, "
             f"joint error {err:.1f} deg over the kept part")  # fmt: skip
