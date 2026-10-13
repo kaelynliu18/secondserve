@@ -280,3 +280,49 @@ def joint_error(joints: np.ndarray, ours: np.ndarray) -> np.ndarray:
     """(T, len(MATCH)) distance (m) between SMPL-X joints and our joint centres."""
     idx = [J[sj] for sj, _ in MATCH]
     return np.linalg.norm(joints[:, idx] - ours, axis=-1)
+
+
+# Clothing regions for display, from the dominant skinning joint of each vertex and its
+# position in the rest pose. Labels index CLOTHES.
+CLOTHES = ("skin", "shirt", "shorts", "shoes", "hair", "sole")
+
+
+def clothing_labels(model: Smplx, sleeve: float = 0.5, leg: float = 0.45) -> np.ndarray:
+    """(F,) region of each face (CLOTHES): a short-sleeved shirt (sleeve: share of the upper
+    arm covered), shorts (leg: share of the thigh covered), shoes with soles, hair and skin.
+    Each face is classed by its centre in the rest pose, cut along straight lines (waist,
+    hems), so the edges are clean; the body part comes from the dominant skinning joint."""
+    v = model.v_template
+    jr = model.rest_joints(np.zeros(model.shapedirs.shape[2]))
+    f = model.faces
+    c = v[f].mean(axis=1)  # face centres
+    dom = model.weights[f].sum(axis=1).argmax(axis=1)
+    n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    down = n[:, 2] / np.linalg.norm(n, axis=1)  # z of the face normal
+    lab = np.zeros(len(f), np.int64)
+    trunk = np.isin(dom, [J[k] for k in ("pelvis", "spine1", "spine2", "spine3", "l_collar",
+                                          "r_collar", "l_hip", "r_hip")])  # fmt: skip
+    waist = jr[J["pelvis"], 2] + 0.45 * (jr[J["spine1"], 2] - jr[J["pelvis"], 2])
+
+    def along(a: str, b: str) -> np.ndarray:  # position along bone a->b, 0 at a, 1 at b
+        d = jr[J[b]] - jr[J[a]]
+        return (c - jr[J[a]]) @ d / (d @ d)
+
+    lab[trunk & (c[:, 2] >= waist)] = 1
+    lab[trunk & (c[:, 2] < waist)] = 2
+    for s in "lr":
+        arm = dom == J[f"{s}_shoulder"]
+        lab[arm & (along(f"{s}_shoulder", f"{s}_elbow") < sleeve)] = 1
+        thigh = np.isin(dom, [J[f"{s}_hip"], J[f"{s}_knee"]])
+        hem = jr[J[f"{s}_hip"], 2] + leg * (jr[J[f"{s}_knee"], 2] - jr[J[f"{s}_hip"], 2])
+        lab[thigh & (c[:, 2] >= hem)] = 2
+        lab[thigh & (c[:, 2] < hem)] = 0
+        foot = np.isin(dom, [J[f"{s}_ankle"], J[f"{s}_foot"]])
+        lab[foot] = 3
+        lab[foot & (down < -0.3)] = 5  # sole: foot faces that point downward
+    head = np.isin(dom, [J["head"], J["jaw"], J["l_eye"], J["r_eye"]])
+    eyes_z = 0.5 * (jr[J["l_eye"], 2] + jr[J["r_eye"], 2])
+    crown = c[:, 2] > eyes_z + 0.035
+    back = (c[:, 0] < jr[J["head"], 0] - 0.03) & (c[:, 2] > jr[J["head"], 2] - 0.02)
+    lab[head & (crown | back)] = 4
+    return lab

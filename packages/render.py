@@ -160,6 +160,11 @@ def save_gif(frames: list[np.ndarray], path: Path, fps: float) -> Path:
 
 # -- SMPL-X mesh body (secondserve.mesh) -------------------------------------------------
 BODY_RGBA = (0.80, 0.62, 0.50, 1.0)  # warm matte "clay", until the M7 viewer's look
+# Clothing colours by region (secondserve.mesh.CLOTHES order): skin, shirt, shorts, shoes,
+# hair, sole.
+CLOTHES_RGBA = [(0.80, 0.62, 0.50, 1.0), (0.93, 0.93, 0.91, 1.0), (0.13, 0.18, 0.32, 1.0),
+                (0.96, 0.96, 0.95, 1.0), (0.16, 0.12, 0.10, 1.0),
+                (0.22, 0.24, 0.28, 1.0)]  # fmt: skip
 MESH_GHOST = (0.45, 0.70, 1.0, 0.22)
 HANDLE_RGBA = (0.1, 0.1, 0.12, 1.0)
 
@@ -175,30 +180,41 @@ def _vertex_normals(v: np.ndarray, f: np.ndarray) -> np.ndarray:
 def mesh_scene_model(
     faces: np.ndarray, v0: np.ndarray, ghost: bool,
     floor: tuple[np.ndarray, np.ndarray] | None = None,
-) -> mujoco.MjModel:  # fmt: skip
+    labels: np.ndarray | None = None,
+) -> tuple[mujoco.MjModel, list[tuple[str, np.ndarray, np.ndarray]]]:  # fmt: skip
     """Display-only model: a floor (pos, quat; level at z = 0 by default, or copied from the
-    simulation model so a pitching mound keeps its slope) and one or two deformable body
-    meshes (the second is the ghost). Mesh vertices are written in world coordinates each
+    simulation model so a pitching mound keeps its slope), the body as one mesh per clothing
+    region (labels: (F,) region per face, or None for one clay mesh) and optionally a
+    translucent ghost mesh. Returns the model and its parts: (mesh name, vertex indices into
+    the full body, faces in those indices). Vertices are written in world coordinates each
     frame (`_set_mesh_vertices`)."""
     s = mujoco.MjSpec()
-    mat = s.add_material()
-    mat.name, mat.specular, mat.shininess, mat.rgba = "clay", 0.3, 0.4, BODY_RGBA
     fl = s.worldbody.add_geom()
     fl.type, fl.size, fl.rgba = mujoco.mjtGeom.mjGEOM_PLANE, [30, 30, 0.1], FLOOR
     if floor is not None:
         fl.pos, fl.quat = floor[0], floor[1]
-    for name in ("body", "ghost") if ghost else ("body",):
+    parts = []
+    regions = [(0, BODY_RGBA, faces)] if labels is None else [
+        (r, CLOTHES_RGBA[r], faces[labels == r]) for r in range(len(CLOTHES_RGBA))
+        if (labels == r).any()
+    ]  # fmt: skip
+    for r, _, fr in regions:
+        idx, local = np.unique(fr, return_inverse=True)
+        parts.append((f"body{r}", idx, local.reshape(-1, 3)))
+    if ghost:
+        parts.append(("ghost", np.arange(len(v0)), faces))
+    for name, idx, fr in parts:
+        mat = s.add_material()
+        mat.name, mat.specular, mat.shininess = f"m_{name}", 0.3, 0.4
+        mat.rgba = MESH_GHOST if name == "ghost" else (
+            BODY_RGBA if labels is None else CLOTHES_RGBA[int(name[4:])])  # fmt: skip
         me = s.add_mesh()
-        me.name, me.uservert, me.userface = name, v0.ravel(), faces.ravel()
+        me.name, me.uservert, me.userface = name, v0[idx].ravel(), fr.ravel()
         g = s.worldbody.add_geom()
-        g.name, g.type, g.meshname = name, mujoco.mjtGeom.mjGEOM_MESH, name
+        g.name, g.type, g.meshname, g.material = name, mujoco.mjtGeom.mjGEOM_MESH, name, mat.name
         g.contype = g.conaffinity = 0
-        if name == "body":
-            g.material = "clay"
-        else:
-            g.rgba = MESH_GHOST
     m = s.compile()
-    for name in ("body", "ghost") if ghost else ("body",):
+    for name, _, _ in parts:
         g = m.geom(name).id
         m.geom_pos[g], m.geom_quat[g] = 0.0, (1, 0, 0, 0)  # vertices are given in world
         m.geom_rbound[g] = 10.0
@@ -206,16 +222,16 @@ def mesh_scene_model(
     m.vis.headlight.ambient[:] = 0.35
     m.vis.headlight.diffuse[:] = 0.45
     m.stat.extent, m.stat.center = 3.0, v0.mean(axis=0)
-    return m
+    return m, parts
 
 
-def _set_mesh_vertices(m, name: str, v: np.ndarray, f: np.ndarray) -> None:
-    """Write world-frame vertices (V, 3) and their normals into mesh `name` of model m."""
+def _set_mesh_vertices(m, name: str, v: np.ndarray, normals: np.ndarray) -> None:
+    """Write world-frame vertices (n, 3) and unit normals (n, 3) into mesh `name`."""
     mid = m.mesh(name).id
     a, n = m.mesh_vertadr[mid], m.mesh_vertnum[mid]
     m.mesh_vert[a : a + n] = v
     na = m.mesh_normaladr[mid]
-    m.mesh_normal[na : na + n] = _vertex_normals(v, f)
+    m.mesh_normal[na : na + n] = normals
 
 
 def _add_capsule(scn, a, b, radius, rgba) -> None:
@@ -238,10 +254,12 @@ def render_mesh_frames(
     elevation: float = -10.0,
     distance: float = 4.0,
     floor: tuple[np.ndarray, np.ndarray] | None = None,
+    labels: np.ndarray | None = None,
 ) -> list[np.ndarray]:
     """RGB frames of a skinned body. verts, ghost: (T, V, 3) world metres. rackets: per
-    frame (butt (3,), head centre (3,), rotation (3, 3) with x the face normal) or None."""
-    m = mesh_scene_model(faces, verts[0], ghost is not None, floor)
+    frame (butt (3,), head centre (3,), rotation (3, 3) with x the face normal) or None.
+    labels: (F,) clothing region per face (`mesh.clothing_labels`), or None for plain clay."""
+    m, parts = mesh_scene_model(faces, verts[0], ghost is not None, floor, labels)
     w, h = size
     m.vis.global_.offwidth, m.vis.global_.offheight = max(w, 640), max(h, 480)
     d = mujoco.MjData(m)
@@ -260,12 +278,16 @@ def render_mesh_frames(
     for k in range(T):
         # A fresh context per frame uploads the moved mesh: re-uploading one mesh into a
         # live context (mjr_uploadMesh) stopped MuJoCo's built-in shapes from drawing.
-        _set_mesh_vertices(m, "body", verts[k], faces)
+        # Normals from the whole body, so the clothing regions shade without seams.
+        bn = _vertex_normals(verts[k], faces)
+        for name, idx, _ in parts:
+            if name != "ghost":
+                _set_mesh_vertices(m, name, verts[k][idx], bn[idx])
         if ghost is not None:
             # 1 cm outside its surface, so where twin and recording agree the ghost tints
             # the body evenly instead of the two surfaces flickering through each other.
             gn = _vertex_normals(ghost[k], faces)
-            _set_mesh_vertices(m, "ghost", ghost[k] + 0.01 * gn, faces)
+            _set_mesh_vertices(m, "ghost", ghost[k] + 0.01 * gn, gn)
         r = mujoco.Renderer(m, h, w)
         cam.lookat[:] = (follow[k, 0], follow[k, 1], 1.15)
         cam.azimuth = azimuth[0] + (azimuth[1] - azimuth[0]) * k / max(T - 1, 1)

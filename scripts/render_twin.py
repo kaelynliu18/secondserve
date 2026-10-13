@@ -24,7 +24,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 from train_tracker import load_clip  # noqa: E402
 
-from secondserve.mesh import MATCH, SMPLX_DIR, Smplx, calibrate, retarget  # noqa: E402
+from secondserve.mesh import MATCH, SMPLX_DIR, Smplx, calibrate, clothing_labels, retarget  # noqa: E402
 from secondserve.paths import MEDIA_DIR  # noqa: E402
 from secondserve.render import render_frames, render_mesh_frames, save_gif  # noqa: E402
 
@@ -50,7 +50,8 @@ def mesh_frames(clip, q, ghost, racket, size):
             rackets.append((butt + shift, butt + R @ racket[1] + shift, R))
     fl = clip.sim.geom("floor")
     return render_mesh_frames(model.faces, verts, gverts, rackets, size=size,
-                              floor=(fl.pos.copy(), fl.quat.copy()))  # fmt: skip
+                              floor=(fl.pos.copy(), fl.quat.copy()),
+                              labels=clothing_labels(model))  # fmt: skip
 
 
 def main() -> None:

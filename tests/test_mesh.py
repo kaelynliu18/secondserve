@@ -6,7 +6,16 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from secondserve.mesh import BONES, SMPLX_DIR, J, Smplx, global_rotations, rest_frames
+from secondserve.mesh import (
+    BONES,
+    CLOTHES,
+    SMPLX_DIR,
+    J,
+    Smplx,
+    clothing_labels,
+    global_rotations,
+    rest_frames,
+)
 
 pytestmark = [
     pytest.mark.data,
@@ -46,3 +55,19 @@ def test_segments_turned_together_turn_the_whole_body_rigidly(smplx: Smplx) -> N
     hands = smplx.weights[:, 25:].sum(axis=1) < 1e-6  # fingers keep their relaxed curl
     expected = (smplx.v_template + smplx.shapedirs @ betas - jr[0]) @ Q.T + [1.0, 2.0, 0.9]
     assert np.allclose(v[hands], expected[hands], atol=1e-9)
+
+
+def test_clothing_regions_sit_on_the_right_body_parts(smplx: Smplx) -> None:
+    lab = clothing_labels(smplx)
+    dom = smplx.weights[smplx.faces].sum(axis=1).argmax(axis=1)
+    regions = dict(zip(CLOTHES, range(len(CLOTHES)), strict=True))
+    assert set(np.unique(lab)) == set(regions.values())
+    hands = dom >= 25  # fingers
+    assert (lab[hands] == regions["skin"]).all()
+    assert (lab[dom == J["spine3"]] == regions["shirt"]).all()
+    jr = smplx.rest_joints(np.zeros(smplx.shapedirs.shape[2]))
+    centre_z = smplx.v_template[smplx.faces].mean(axis=1)[:, 2]
+    seat = (dom == J["pelvis"]) & (centre_z < jr[J["pelvis"], 2])  # below the hip joints
+    assert (lab[seat] == regions["shorts"]).all()
+    shoes = np.isin(lab, [regions["shoes"], regions["sole"]])
+    assert np.isin(dom[shoes], [J[k] for k in ("l_ankle", "r_ankle", "l_foot", "r_foot")]).all()
