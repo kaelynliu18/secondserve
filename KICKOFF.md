@@ -14,7 +14,7 @@ The full design is in `docs/design.md`. If this brief and the design disagree, t
 
 In scope:
 - One athlete (me), one goal (ball speed).
-- Three-phone capture at 240 fps, multi-view kinematics, tracked racket.
+- Two-phone capture (front and side) at 240 fps, multi-view kinematics, tracked racket. A third phone only if my real capture shows two are not accurate enough (decision 017).
 - Personal MuJoCo body, a tracking policy that reproduces the serve, an analytic ball impact and flight model.
 - Lever sweep: edit one technique feature, re-simulate under torque limits, rank.
 - A simple mesh viewer with before and after.
@@ -31,7 +31,7 @@ Work on these in order. Each one is a milestone with acceptance criteria. Do not
 - **M1 Public data.** Loaders and a basic 3D marker viewer for the Bath tennis serve dataset and Driveline OpenBiomechanics pitching. Accept: every trial loads, units and axes are documented and unit-tested, one clip per dataset renders to `media/`.
 - **M2 Physics body.** Generate a MuJoCo humanoid scaled to a subject from marker data, fit joint angles, run the inverse-dynamics check. Accept: residual force on the pelvis reported per trial; target under 10% of body weight.
 - **M3 Tracking and ball.** A policy tracks a public serve and a public pitch in simulation. Analytic ball impact and flight implemented with a hand-computed test case. Accept: tracking error and outcome error written to the scoreboard.
-- **M4 Kinematics from phones.** Calibration, audio sync, multi-view body fit and racket pose. Synthetic three-camera test first, then my real capture. Accept: synthetic joint error under 1 degree; real reprojection under 3 px.
+- **M4 Kinematics from phones.** Calibration, audio sync, multi-view body fit and racket pose. Synthetic two-camera test (front and side) first, then my real capture. Accept: synthetic joint error under 1 degree; real reprojection under 3 px.
 - **M5 Join.** My serve reproduced in simulation, plus known-answer tests (for example, restricted knee motion should lower ball speed). Accept: held-out ball speed error and known-answer sign accuracy on the scoreboard.
 - **M6 Ranking.** Lever sweep, same-day ranking stability, comparison against a generic checklist baseline and against my blind expert annotations. Accept: all three on the scoreboard.
 - **M7 Viewer.** three.js mesh viewer with before and after overlay and a scrubber.
