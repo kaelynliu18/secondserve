@@ -7,8 +7,9 @@ Separable CMA-ES tunes them to minimise joint-angle error against the recording,
 pelvis-position term and a penalty for falling. Optional terms (off by default) make the
 twin move like the recording rather than only pass through its poses: joint-velocity error,
 foot-position error (feet planted where the recording plants them), foot slip (horizontal
-foot speed while the recording's foot is planted) and the step-to-step change in the actions
-(no chattering targets). Windows overlap: each starts from the state
+foot speed while the recording's foot is planted), sole contact (a sole point the recording
+has on the floor may not hover above it) and the step-to-step change in the actions (no
+chattering targets). Windows overlap: each starts from the state
 the previous window's best solution reached after `step_s`, so the stitched rollout is one
 continuous simulation with no resets and no helper.
 
@@ -41,11 +42,14 @@ class OptimConfig:
     foot_weight: float = 0.0  # per m^2 of foot position error (both feet)
     smooth_weight: float = 0.0  # per (action unit / s)^2 of action change
     slip_weight: float = 0.0  # per (m/s)^2 of foot slip while the recording's foot is planted
+    sole_weight: float = 0.0  # per m^2 of hover, summed over the recording's grounded soles
 
 
 # The recording's foot counts as planted when its origin (the ankle) is below this height
 # (m) and slower than this speed (m/s); Bath standing ankles sit 6-11 cm up.
 PLANTED_Z, PLANTED_SPEED = 0.13, 0.3
+# A sole sphere counts as on the floor in the recording within this height (m).
+SOLE_ON_FLOOR = 0.01
 
 
 def sep_cma_es(
@@ -113,12 +117,18 @@ def rollout(
     """Run `acts` from state (q0, v0) at t0. Returns times, qpos, qvel (one row per control
     step completed), per-step joint MSE (rad^2), pelvis error (m), joint-velocity MSE
     ((rad/s)^2), mean squared foot position error (m^2), squared horizontal foot speed summed
-    over the feet the recording has planted ((m/s)^2), and whether it fell."""
+    over the feet the recording has planted ((m/s)^2), squared hover (m^2) summed over the
+    sole spheres the recording has on the floor, and whether it fell."""
     set_state(env, t0, q0, v0)
     ts, qs, vs, jerr, perr, verr, ferr, slip = [], [], [], [], [], [], [], []
     feet = [env.m.body(b).id for b in ("l_foot", "r_foot")]
     rd = mujoco.MjData(env.m)
     prev = prev_r = None
+    fl = env.m.geom("floor").id
+    soles = [g for g in range(env.m.ngeom) if env.m.geom_bodyid[g] in feet
+             and env.m.geom_type[g] == mujoco.mjtGeom.mjGEOM_SPHERE]  # fmt: skip
+    rad = env.m.geom_size[soles, 0]
+    hover = []
     fell = False
     for a in acts:
         _, _, done, info = env.step(a)
@@ -146,13 +156,17 @@ def rollout(
             planted = (cur_r[:, 2] < PLANTED_Z) & (sp_r < PLANTED_SPEED)
             slip.append(float(np.sum(sp[planted] ** 2)))
         prev, prev_r = cur, cur_r
+        n, p0 = env.d.geom_xmat[fl].reshape(3, 3)[:, 2], env.d.geom_xpos[fl]
+        h = (env.d.geom_xpos[soles] - p0) @ n - rad
+        h_r = (rd.geom_xpos[soles] - p0) @ n - rad
+        hover.append(float(np.sum(np.maximum(h, 0.0)[h_r < SOLE_ON_FLOOR] ** 2)))
         if done:
             fell = bool(info.get("terminated"))
             break
     return {"t": np.array(ts), "qpos": np.array(qs), "qvel": np.array(vs),
             "joint_mse": np.array(jerr), "pelvis_err": np.array(perr),
             "vel_mse": np.array(verr), "foot_mse": np.array(ferr), "slip": np.array(slip),
-            "fell": fell}  # fmt: skip
+            "hover": np.array(hover), "fell": fell}  # fmt: skip
 
 
 def fine_replay(
@@ -187,6 +201,8 @@ def window_cost(
         track += cfg.foot_weight * np.mean(out["foot_mse"])
     if cfg.slip_weight:
         track += cfg.slip_weight * np.mean(out["slip"])
+    if cfg.sole_weight:
+        track += cfg.sole_weight * np.mean(out["hover"])
     if cfg.smooth_weight and acts is not None and len(acts) > 1:
         track += cfg.smooth_weight * np.mean((np.diff(acts, axis=0) / ctrl_dt) ** 2)
     return float(track + cfg.fall_weight * (1.0 - done) ** 2)

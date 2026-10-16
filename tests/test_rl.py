@@ -302,3 +302,43 @@ def test_own_need_raises_weak_motors_and_never_lowers() -> None:
     assert (weak.ceiling > base.ceiling + 1e-6).any()  # 1 N m cannot carry the toy body
     strong = _env(ceiling=1e6, config=EnvConfig(ground_support=True, own_need_margin=1.5))
     assert np.allclose(strong.ceiling, 1e6)
+
+
+def test_foot_plant_presses_hovering_soles_down_with_leg_torques_only() -> None:
+    """Known answer: the reference pose has the soles on the floor; lift the body 2 cm and
+    the plant gives torque on the leg dofs only (none on the root, so no outside help), and
+    that torque, with the pelvis held, brings each hovering foot down toward the floor. On
+    the floor: no torque."""
+    env = _env(config=EnvConfig(plant_gain_bw_per_m=10.0))
+    names = dof_names(env.m)
+    q, _ = env._ref_state(0.0)
+    env.d.qpos[:], env.d.qvel[:] = q, 0.0
+    mujoco.mj_forward(env.m, env.d)
+    pl = env._plant
+    on = pl["on"][0]
+    assert on.any()
+    h = [env.d.geom_xpos[g, 2] - env.m.geom_size[g, 0] for g in pl["soles"]]
+    assert max(h[i] for i in np.where(on)[0]) < 0.01 + 1e-9
+    env.d.qpos[2] = q[2] + 0.02
+    mujoco.mj_forward(env.m, env.d)
+    tau = env._plant_torque(0.0)
+    legs = np.array([any(k in n for k in ("hip", "knee", "ankle")) for n in names])
+    assert np.abs(tau[~legs]).max() == 0.0 and np.abs(tau[legs]).max() > 0.0
+    # With the pelvis held (in the twin the other foot and the ground carry it) the leg
+    # torques J^T F accelerate each sole along F: J M^-1 J^T is positive definite.
+    M = np.zeros((env.m.nv, env.m.nv))
+    mujoco.mj_fullM(env.m, env.d, M)
+    qacc = np.zeros(env.m.nv)
+    qacc[~env.root] = np.linalg.solve(M[np.ix_(~env.root, ~env.root)], tau[~env.root])
+    jp = np.zeros((3, env.m.nv))
+    by_foot: dict[int, list[float]] = {}
+    for i in np.where(on)[0]:
+        g = pl["soles"][i]
+        p = env.d.geom_xpos[g] - [0.0, 0.0, env.m.geom_size[g, 0]]
+        mujoco.mj_jac(env.m, env.d, jp, None, p, int(env.m.geom_bodyid[g]))
+        by_foot.setdefault(int(env.m.geom_bodyid[g]), []).append((jp @ qacc)[2])
+    for acc in by_foot.values():  # the toy's straight legs cannot lower a foot level
+        assert np.mean(acc) < 0.0
+    env.d.qpos[2] = q[2] - 0.01  # soles pressed into the floor: nothing to do
+    mujoco.mj_forward(env.m, env.d)
+    assert np.abs(env._plant_torque(0.0)).max() == 0.0

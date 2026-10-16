@@ -79,7 +79,7 @@ def main() -> None:
            f"code {code}")  # fmt: skip
     o = meta["optim"]
     extras = [f"{k} {o[k]:g}" for k in ("smooth_weight", "vel_weight", "foot_weight",
-                                        "slip_weight") if o.get(k)]  # fmt: skip
+                                        "slip_weight", "sole_weight") if o.get(k)]  # fmt: skip
     if o.get("pelvis_weight", 10.0) != 10.0:
         extras.append(f"pelvis_weight {o['pelvis_weight']:g}")
     if meta.get("ground_ref"):
