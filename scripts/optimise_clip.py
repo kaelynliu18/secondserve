@@ -130,6 +130,7 @@ def main() -> None:
     p.add_argument("--smooth-weight", type=float, default=0.0)
     p.add_argument("--slip-weight", type=float, default=0.0)
     p.add_argument("--sole-weight", type=float, default=0.0)
+    p.add_argument("--pelvis-rot-weight", type=float, default=0.0)
     p.add_argument("--pelvis-weight", type=float, default=10.0)
     p.add_argument(
         "--ground-ref",
@@ -151,7 +152,8 @@ def main() -> None:
     cfg = OptimConfig(window_s=a.window, step_s=a.step, knots=a.knots, pop=a.pop, gens=a.gens,
                       seed=a.seed, vel_weight=a.vel_weight, foot_weight=a.foot_weight,
                       smooth_weight=a.smooth_weight, slip_weight=a.slip_weight,
-                      sole_weight=a.sole_weight, pelvis_weight=a.pelvis_weight)  # fmt: skip
+                      sole_weight=a.sole_weight, pelvis_weight=a.pelvis_weight,
+                      pelvis_rot_weight=a.pelvis_rot_weight)  # fmt: skip
     out = Path("runs/optim") / (a.clip.replace(":", "_") + (f"_{a.tag}" if a.tag else ""))
     out.mkdir(parents=True, exist_ok=True)
     res = optimise_clip(env, cfg, t_start, t_end, log=lambda s: print(s, flush=True))

@@ -43,13 +43,15 @@ def test_window_cost_adds_each_optional_term_with_its_weight() -> None:
     actions jumping by 1 over ctrl_dt 0.5 (squared rate 4 per joint, mean 2 over 2 joints)."""
     out = {"joint_mse": np.array([0.01, 0.01]), "pelvis_err": np.array([0.1, 0.1]),
            "vel_mse": np.array([2.0, 2.0]), "foot_mse": np.array([0.04, 0.04]),
-           "slip": np.array([0.0, 0.5]), "hover": np.array([0.001, 0.003])}  # fmt: skip
+           "slip": np.array([0.0, 0.5]), "hover": np.array([0.001, 0.003]),
+           "pelvis_rot": np.array([0.04, 0.0])}  # fmt: skip
     acts = np.array([[0.0, 0.0], [1.0, 0.0]])
     base = OptimConfig()
     assert np.isclose(window_cost(out, 2, base, acts, 0.5), 0.01 + 10 * 0.01)
     cfg = OptimConfig(vel_weight=0.5, foot_weight=3.0, smooth_weight=0.25, slip_weight=2.0,
-                      sole_weight=100.0)  # fmt: skip
+                      sole_weight=100.0, pelvis_rot_weight=5.0)  # fmt: skip
     expected = 0.01 + 10 * 0.01 + 0.5 * 2.0 + 3.0 * 0.04 + 0.25 * 2.0 + 2.0 * 0.25 + 100 * 0.002
+    expected += 5.0 * 0.02
     assert np.isclose(window_cost(out, 2, cfg, acts, 0.5), expected)
     assert np.isclose(window_cost(out, 4, base), 0.11 + 5.0 * 0.25)  # half done: fall term
 

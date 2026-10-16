@@ -43,6 +43,10 @@ class OptimConfig:
     smooth_weight: float = 0.0  # per (action unit / s)^2 of action change
     slip_weight: float = 0.0  # per (m/s)^2 of foot slip while the recording's foot is planted
     sole_weight: float = 0.0  # per m^2 of hover, summed over the recording's grounded soles
+    # per rad^2 of pelvis orientation error. Joint angles are relative to the parent, so
+    # without it the whole body could face the wrong way at no cost: the serve twin reached
+    # contact with the hips 40 degrees under-rotated (2026-10-16).
+    pelvis_rot_weight: float = 0.0
 
 
 # The recording's foot counts as planted when its origin (the ankle) is below this height
@@ -120,7 +124,7 @@ def rollout(
     over the feet the recording has planted ((m/s)^2), squared hover (m^2) summed over the
     sole spheres the recording has on the floor, and whether it fell."""
     set_state(env, t0, q0, v0)
-    ts, qs, vs, jerr, perr, verr, ferr, slip = [], [], [], [], [], [], [], []
+    ts, qs, vs, jerr, perr, verr, ferr, slip, rerr = [], [], [], [], [], [], [], [], []
     feet = [env.m.body(b).id for b in ("l_foot", "r_foot")]
     rd = mujoco.MjData(env.m)
     prev = prev_r = None
@@ -143,6 +147,7 @@ def rollout(
         vs.append(env.d.qvel.copy())
         jerr.append(float(np.mean(e[env.joint_dofs] ** 2)))
         perr.append(float(np.linalg.norm(env.d.qpos[:3] - q_r[:3])))
+        rerr.append(float(np.sum(e[3:6] ** 2)))  # free joint: dofs 3-5 are the rotation
         verr.append(float(np.mean((env.d.qvel[env.joint_dofs] - v_r[env.joint_dofs]) ** 2)))
         rd.qpos[:] = q_r
         mujoco.mj_kinematics(env.m, rd)
@@ -166,7 +171,7 @@ def rollout(
     return {"t": np.array(ts), "qpos": np.array(qs), "qvel": np.array(vs),
             "joint_mse": np.array(jerr), "pelvis_err": np.array(perr),
             "vel_mse": np.array(verr), "foot_mse": np.array(ferr), "slip": np.array(slip),
-            "hover": np.array(hover), "fell": fell}  # fmt: skip
+            "hover": np.array(hover), "pelvis_rot": np.array(rerr), "fell": fell}  # fmt: skip
 
 
 def fine_replay(
@@ -201,6 +206,8 @@ def window_cost(
         track += cfg.foot_weight * np.mean(out["foot_mse"])
     if cfg.slip_weight:
         track += cfg.slip_weight * np.mean(out["slip"])
+    if cfg.pelvis_rot_weight:
+        track += cfg.pelvis_rot_weight * np.mean(out["pelvis_rot"])
     if cfg.sole_weight:
         track += cfg.sole_weight * np.mean(out["hover"])
     if cfg.smooth_weight and acts is not None and len(acts) > 1:

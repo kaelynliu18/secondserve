@@ -78,8 +78,9 @@ def main() -> None:
     tag = (f"direct optimisation (decision 016), no helper, run {a.run_dir.name}, "
            f"code {code}")  # fmt: skip
     o = meta["optim"]
-    extras = [f"{k} {o[k]:g}" for k in ("smooth_weight", "vel_weight", "foot_weight",
-                                        "slip_weight", "sole_weight") if o.get(k)]  # fmt: skip
+    terms = ("smooth_weight", "vel_weight", "foot_weight", "slip_weight", "sole_weight",
+             "pelvis_rot_weight")  # fmt: skip
+    extras = [f"{k} {o[k]:g}" for k in terms if o.get(k)]
     if o.get("pelvis_weight", 10.0) != 10.0:
         extras.append(f"pelvis_weight {o['pelvis_weight']:g}")
     if meta.get("ground_ref"):
