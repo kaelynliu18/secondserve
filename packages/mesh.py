@@ -370,19 +370,18 @@ def clothing_offsets(model: Smplx, labels: np.ndarray, sleeve: float = 0.5,
     waist = jr[J["pelvis"], 2] + 0.45 * (jr[J["spine1"], 2] - jr[J["pelvis"], 2])
     dom = model.weights.argmax(axis=1)
     out = {}
-    # Loose athletic fit (user, 2026-10-16: "not skin tight"). Shirt: 2 cm at the chest, 7 cm at
-    # the hem; sleeves 2 cm at the shoulder, 6 at the hem.
-    shirt = 0.02 + 0.05 * np.clip((chest - z) / (chest - waist), 0.0, 1.0)
+    # Shirt: 1.5 cm at the chest, 4 cm at the hem; sleeves 1.5 cm at the shoulder, 4 at the hem.
+    shirt = 0.015 + 0.025 * np.clip((chest - z) / (chest - waist), 0.0, 1.0)
     for s in "lr":
         d = jr[J[f"{s}_elbow"]] - jr[J[f"{s}_shoulder"]]
         t = np.clip((v - jr[J[f"{s}_shoulder"]]) @ d / (d @ d) / sleeve, 0.0, 1.0)
         arm = dom == J[f"{s}_shoulder"]
-        shirt[arm] = 0.02 + 0.04 * t[arm]
+        shirt[arm] = 0.015 + 0.025 * t[arm]
     out[CLOTHES.index("shirt")] = shirt
-    # Shorts: 3 cm at the waist, 8 cm at the leg hems.
+    # Shorts: 2 cm at the waist, 5 cm at the leg hems.
     hip_z = jr[J["l_hip"], 2]
     hem_z = hip_z + leg * (jr[J["l_knee"], 2] - hip_z)
-    out[CLOTHES.index("shorts")] = 0.03 + 0.05 * np.clip((hip_z - z) / (hip_z - hem_z), 0.0, 1.0)
+    out[CLOTHES.index("shorts")] = 0.02 + 0.03 * np.clip((hip_z - z) / (hip_z - hem_z), 0.0, 1.0)
     out[CLOTHES.index("shoes")] = np.full(len(v), 0.008)
     out[CLOTHES.index("sole")] = np.full(len(v), 0.012)
     return out
