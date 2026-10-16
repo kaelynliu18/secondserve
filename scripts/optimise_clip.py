@@ -40,19 +40,34 @@ CHAIN = ("pelvis", "thorax", "{s}_upper_arm", "{s}_forearm", "{s}_hand")
 
 
 def contact_states(env, clip, res: dict, knots: int) -> dict | None:
-    """Physics-step states (t, qpos, qvel) within 20 ms of contact, from replaying the window
-    that covers it, or None if the run did not get there. Checks the replay reproduces the
-    saved control-step states."""
+    """Physics-step states (t, qpos, qvel) within 20 ms of contact, from replaying the
+    windows whose committed part covers that span, or None if the run did not get there.
+    Each window is replayed only over its committed part (up to the next window's start):
+    past that is look-ahead, which the next window replaced. Picking the window that starts
+    before the span replayed look-ahead whenever a window boundary fell inside it, and the
+    check below rightly failed (2026-10-16). Checks the replay reproduces the saved
+    control-step states."""
     tc = clip.contact_frame / clip.ref.rate_hz
     t = res["t"]
-    if not len(t) or t[-1] < tc + 0.02:
+    lo, hi = tc - 0.02, tc + 0.02
+    if not len(t) or t[-1] < hi:
         return None
-    w = [w for w in res["windows"] if w["t0"] <= tc - 0.02][-1]
-    tf, qf, vf = fine_replay(env, w, knots, tc - 0.02, tc + 0.02)
-    k = int(np.argmin(np.abs(t - tc)))
-    j = int(np.argmin(np.abs(tf - t[k])))
-    if abs(tf[j] - t[k]) < 1e-6 and not np.allclose(qf[j], res["qpos"][k], atol=1e-8):
-        raise RuntimeError("fine replay does not reproduce the optimised rollout")
+    wins = res["windows"]
+    parts = []
+    for i, w in enumerate(wins):
+        end = wins[i + 1]["t0"] if i + 1 < len(wins) else t[-1]
+        a, b = max(lo, w["t0"]), min(hi, end)
+        if a > b:
+            continue
+        tf, qf, vf = fine_replay(env, w, knots, a, b)
+        if parts and len(tf) and abs(tf[0] - parts[-1][0][-1]) < 1e-9:  # shared boundary state
+            tf, qf, vf = tf[1:], qf[1:], vf[1:]
+        parts.append((tf, qf, vf))
+    tf, qf, vf = (np.concatenate([p[i] for p in parts]) for i in range(3))
+    for k in np.where((t >= lo) & (t <= hi))[0]:
+        j = int(np.argmin(np.abs(tf - t[k])))
+        if abs(tf[j] - t[k]) < 1e-6 and not np.allclose(qf[j], res["qpos"][k], atol=1e-8):
+            raise RuntimeError("fine replay does not reproduce the optimised rollout")
     return {"t": tf, "qpos": qf, "qvel": vf}
 
 
@@ -157,6 +172,9 @@ def main() -> None:
     out = Path("runs/optim") / (a.clip.replace(":", "_") + (f"_{a.tag}" if a.tag else ""))
     out.mkdir(parents=True, exist_ok=True)
     res = optimise_clip(env, cfg, t_start, t_end, log=lambda s: print(s, flush=True))
+    # Save the rollout first, so a failure in the contact replay below cannot lose the run.
+    np.savez(out / "result.npz", t=res["t"], qpos=res["qpos"], qvel=res["qvel"],
+             joint_mse=res["joint_mse"], pelvis_err=res["pelvis_err"])  # fmt: skip
     fine = contact_states(env, clip, res, cfg.knots)
     summary = summarise(clip, env, res, t_start, t_end, fine)
     print(json.dumps(summary, indent=2))
