@@ -4,10 +4,11 @@ Usage:
     uv run python scripts/render_twin.py --clip bath:39 --run runs/optim/bath_39_scored
     uv run python scripts/render_twin.py --clip bath:39            # the recording alone
     uv run python scripts/render_twin.py --clip bath:39 --capsules # the capsule mannequin
-    uv run python scripts/render_twin.py --clip bath:39 --run ... --clothes  # clothed body
+    uv run python scripts/render_twin.py --clip bath:39 --run ... --clothes  # solid colours
 
-The body is the SMPL-X mesh (`secondserve.mesh`), a glowing blue hologram with the recording
-as a faint white ghost (--clothes for the clothed look), when `data/models/smplx/` has the model,
+The body is the SMPL-X mesh (`secondserve.mesh`) in loose shirt, shorts and shoes, drawn as a
+glowing blue hologram with the recording as a faint white ghost (--clothes: solid colours),
+when `data/models/smplx/` has the model,
 otherwise the capsule mannequin. The mesh's shape and trunk alignment are calibrated on the
 recording, and the racket is drawn in the mesh's hand (it can sit a few centimetres from
 the simulated hand; the physics is unchanged). Writes media/m3_twin_<clip>[_<tag>].gif.
@@ -62,14 +63,11 @@ def mesh_frames(clip, q, ghost, racket, size, clothes=False):
             shift = joints[k, 21] - ours[k, w]  # SMPL-X right wrist minus ours
             rackets.append((butt + shift, butt + R @ racket[1] + shift, R))
     fl = clip.sim.geom("floor")
-    if not clothes:
-        return render_mesh_frames(model.faces, verts, gverts, rackets, size=size,
-                                  floor=(fl.pos.copy(), fl.quat.copy()), hologram=True)  # fmt: skip
     labels = clothing_labels(model)
     return render_mesh_frames(model.faces, verts, gverts, rackets, size=size,
-                              floor=(fl.pos.copy(), fl.quat.copy()),
-                              labels=labels,
-                              offsets=clothing_offsets(model, labels))  # fmt: skip
+                              floor=(fl.pos.copy(), fl.quat.copy()), labels=labels,
+                              offsets=clothing_offsets(model, labels),
+                              hologram=not clothes)  # fmt: skip
 
 
 def main() -> None:
@@ -81,7 +79,7 @@ def main() -> None:
     p.add_argument("--size", type=int, default=420)
     p.add_argument("--tag", default="")
     p.add_argument("--capsules", action="store_true", help="capsule mannequin, not SMPL-X")
-    p.add_argument("--clothes", action="store_true", help="clothed SMPL-X, not the hologram")
+    p.add_argument("--clothes", action="store_true", help="solid colours, not the hologram")
     a = p.parse_args()
     clip = load_clip(a.clip)
     racket = clip.racket_head if a.clip.startswith("bath") else None  # pitch: hand, not racket

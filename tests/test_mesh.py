@@ -81,7 +81,7 @@ def test_clothes_hang_looser_toward_their_hems(smplx: Smplx) -> None:
     z = smplx.v_template[:, 2]
     shirt, shorts = off[CLOTHES.index("shirt")], off[CLOTHES.index("shorts")]
     torso = smplx.weights.argmax(axis=1) == J["spine3"]
-    assert shirt[torso].min() >= 0.015 and shirt.max() <= 0.04 + 1e-9
+    assert shirt[torso].min() >= 0.02 and shirt.max() <= 0.07 + 1e-9  # loose fit, 2026-10-16
     assert shorts[z < jr[J["l_hip"], 2] - 0.15].mean() > shorts[z > jr[J["l_hip"], 2]].mean()
 
 

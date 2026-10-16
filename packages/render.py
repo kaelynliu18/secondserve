@@ -170,6 +170,12 @@ MESH_GHOST = (0.45, 0.70, 1.0, 0.22)
 # recording a faint white ghost, on a dark backdrop.
 HOLO_RGBA = (0.16, 0.42, 0.85, 0.55)
 HOLO_GHOST = (0.85, 0.88, 0.95, 0.2)
+# Clothed hologram, by region (secondserve.mesh.CLOTHES order: skin, shirt, shorts, shoes,
+# hair, sole): garments deeper and more opaque than the skin so the body reads as dressed.
+HOLO_CLOTHES = [
+    HOLO_RGBA, (0.10, 0.32, 0.78, 0.93), (0.07, 0.22, 0.62, 0.95),
+    (0.30, 0.60, 1.0, 0.8), (0.10, 0.28, 0.70, 0.8), (0.45, 0.75, 1.0, 0.9),
+]  # fmt: skip
 HOLO_FLOOR = (0.04, 0.06, 0.10, 1.0)
 HOLO_SKY = ((6, 10, 22), (14, 24, 44))
 HANDLE_RGBA = (0.1, 0.1, 0.12, 1.0)
@@ -192,7 +198,8 @@ def mesh_scene_model(
     """Display-only model: a floor (pos, quat; level at z = 0 by default, or copied from the
     simulation model so a pitching mound keeps its slope), the body as one mesh per clothing
     region (labels: (F,) region per face, or None for one clay mesh) and optionally a
-    translucent ghost mesh. hologram: glowing blue body and white ghost (labels ignored).
+    translucent ghost mesh. hologram: glowing blue body (garments in deeper blues when labels
+    are given) and a white ghost.
     Returns the model and its parts: (mesh name, vertex indices into
     the full body, faces in those indices). Vertices are written in world coordinates each
     frame (`_set_mesh_vertices`)."""
@@ -200,8 +207,6 @@ def mesh_scene_model(
     fl = s.worldbody.add_geom()
     fl.type, fl.size = mujoco.mjtGeom.mjGEOM_PLANE, [30, 30, 0.1]
     fl.rgba = HOLO_FLOOR if hologram else FLOOR
-    if hologram:
-        labels = None
     if floor is not None:
         fl.pos, fl.quat = floor[0], floor[1]
     parts = []
@@ -218,7 +223,8 @@ def mesh_scene_model(
         mat = s.add_material()
         mat.name, mat.specular, mat.shininess = f"m_{name}", 0.3, 0.4
         if hologram:
-            mat.rgba = HOLO_GHOST if name == "ghost" else HOLO_RGBA
+            mat.rgba = HOLO_GHOST if name == "ghost" else (
+                HOLO_RGBA if labels is None else HOLO_CLOTHES[int(name[4:])])  # fmt: skip
             mat.emission = 0.3 if name == "ghost" else 0.15
         else:
             mat.rgba = MESH_GHOST if name == "ghost" else (
@@ -278,9 +284,8 @@ def render_mesh_frames(
     labels: (F,) clothing region per face (`mesh.clothing_labels`), or None for plain clay.
     offsets: region -> (V,) distance (m) that region stands off the skin
     (`mesh.clothing_offsets`), so clothes are not painted on. hologram: the twin as a
-    glowing translucent blue body, the ghost white, on a dark backdrop (labels ignored)."""
-    if hologram:
-        labels = offsets = None
+    glowing translucent blue body (clothed in deeper blues when labels are given), the ghost
+    white, on a dark backdrop."""
     m, parts = mesh_scene_model(faces, verts[0], ghost is not None, floor, labels, hologram)
     w, h = size
     m.vis.global_.offwidth, m.vis.global_.offheight = max(w, 640), max(h, 480)
