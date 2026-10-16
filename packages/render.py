@@ -138,10 +138,10 @@ def render_frames(
     return frames
 
 
-def _background(img: np.ndarray) -> np.ndarray:
-    """Replace the renderer's black backdrop with a soft vertical gradient."""
+def _background(img: np.ndarray, top=(236, 239, 243), bottom=(200, 205, 212)) -> np.ndarray:
+    """Replace the renderer's black backdrop with a vertical gradient (RGB, 0-255)."""
     h = img.shape[0]
-    top, bottom = np.array([236, 239, 243]), np.array([200, 205, 212])
+    top, bottom = np.array(top), np.array(bottom)
     grad = (top + (bottom - top) * np.linspace(0, 1, h)[:, None]).astype(np.uint8)
     sky = np.all(img < 4, axis=-1)
     out = img.copy()
@@ -166,6 +166,12 @@ CLOTHES_RGBA = [(0.80, 0.62, 0.50, 1.0), (0.93, 0.93, 0.91, 1.0), (0.13, 0.18, 0
                 (0.96, 0.96, 0.95, 1.0), (0.16, 0.12, 0.10, 1.0),
                 (0.22, 0.24, 0.28, 1.0)]  # fmt: skip
 MESH_GHOST = (0.45, 0.70, 1.0, 0.22)
+# Hologram look (user's choice, 2026-10-16): the twin a glowing translucent blue, the
+# recording a faint white ghost, on a dark backdrop.
+HOLO_RGBA = (0.16, 0.42, 0.85, 0.55)
+HOLO_GHOST = (0.85, 0.88, 0.95, 0.2)
+HOLO_FLOOR = (0.04, 0.06, 0.10, 1.0)
+HOLO_SKY = ((6, 10, 22), (14, 24, 44))
 HANDLE_RGBA = (0.1, 0.1, 0.12, 1.0)
 
 
@@ -181,16 +187,21 @@ def mesh_scene_model(
     faces: np.ndarray, v0: np.ndarray, ghost: bool,
     floor: tuple[np.ndarray, np.ndarray] | None = None,
     labels: np.ndarray | None = None,
+    hologram: bool = False,
 ) -> tuple[mujoco.MjModel, list[tuple[str, np.ndarray, np.ndarray]]]:  # fmt: skip
     """Display-only model: a floor (pos, quat; level at z = 0 by default, or copied from the
     simulation model so a pitching mound keeps its slope), the body as one mesh per clothing
     region (labels: (F,) region per face, or None for one clay mesh) and optionally a
-    translucent ghost mesh. Returns the model and its parts: (mesh name, vertex indices into
+    translucent ghost mesh. hologram: glowing blue body and white ghost (labels ignored).
+    Returns the model and its parts: (mesh name, vertex indices into
     the full body, faces in those indices). Vertices are written in world coordinates each
     frame (`_set_mesh_vertices`)."""
     s = mujoco.MjSpec()
     fl = s.worldbody.add_geom()
-    fl.type, fl.size, fl.rgba = mujoco.mjtGeom.mjGEOM_PLANE, [30, 30, 0.1], FLOOR
+    fl.type, fl.size = mujoco.mjtGeom.mjGEOM_PLANE, [30, 30, 0.1]
+    fl.rgba = HOLO_FLOOR if hologram else FLOOR
+    if hologram:
+        labels = None
     if floor is not None:
         fl.pos, fl.quat = floor[0], floor[1]
     parts = []
@@ -206,8 +217,12 @@ def mesh_scene_model(
     for name, idx, fr in parts:
         mat = s.add_material()
         mat.name, mat.specular, mat.shininess = f"m_{name}", 0.3, 0.4
-        mat.rgba = MESH_GHOST if name == "ghost" else (
-            BODY_RGBA if labels is None else CLOTHES_RGBA[int(name[4:])])  # fmt: skip
+        if hologram:
+            mat.rgba = HOLO_GHOST if name == "ghost" else HOLO_RGBA
+            mat.emission = 0.3 if name == "ghost" else 0.15
+        else:
+            mat.rgba = MESH_GHOST if name == "ghost" else (
+                BODY_RGBA if labels is None else CLOTHES_RGBA[int(name[4:])])  # fmt: skip
         me = s.add_mesh()
         me.name, me.uservert, me.userface = name, v0[idx].ravel(), fr.ravel()
         g = s.worldbody.add_geom()
@@ -256,13 +271,17 @@ def render_mesh_frames(
     floor: tuple[np.ndarray, np.ndarray] | None = None,
     labels: np.ndarray | None = None,
     offsets: dict[int, np.ndarray] | None = None,
+    hologram: bool = False,
 ) -> list[np.ndarray]:
     """RGB frames of a skinned body. verts, ghost: (T, V, 3) world metres. rackets: per
     frame (butt (3,), head centre (3,), rotation (3, 3) with x the face normal) or None.
     labels: (F,) clothing region per face (`mesh.clothing_labels`), or None for plain clay.
     offsets: region -> (V,) distance (m) that region stands off the skin
-    (`mesh.clothing_offsets`), so clothes are not painted on."""
-    m, parts = mesh_scene_model(faces, verts[0], ghost is not None, floor, labels)
+    (`mesh.clothing_offsets`), so clothes are not painted on. hologram: the twin as a
+    glowing translucent blue body, the ghost white, on a dark backdrop (labels ignored)."""
+    if hologram:
+        labels = offsets = None
+    m, parts = mesh_scene_model(faces, verts[0], ghost is not None, floor, labels, hologram)
     w, h = size
     m.vis.global_.offwidth, m.vis.global_.offheight = max(w, 640), max(h, 480)
     d = mujoco.MjData(m)
@@ -309,9 +328,10 @@ def render_mesh_frames(
             lt.pos[:] = (centre[0] + 2.0, centre[1] + 3.0, 6.0)
             lt.dir[:] = -np.array([2.0, 3.0, 5.0]) / np.linalg.norm([2.0, 3.0, 5.0])
             lt.diffuse[:], lt.ambient[:], lt.specular[:] = 0.6, 0.0, 0.2
-            lt.castshadow = 1
+            lt.castshadow = 0 if hologram else 1
             lt.type = mujoco.mjtLightType.mjLIGHT_DIRECTIONAL
             scn.nlight += 1
-        frames.append(_background(r.render()))
+        img = r.render()
+        frames.append(_background(img, *HOLO_SKY) if hologram else _background(img))
         r.close()
     return frames

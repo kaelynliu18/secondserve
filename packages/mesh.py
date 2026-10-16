@@ -258,9 +258,36 @@ def calibrate(model: Smplx, m: mujoco.MjModel, qpos: np.ndarray, n: int = 12) ->
     return Fit(betas, standing_rest(model, betas, sol.x[nb:], R0), float(err))
 
 
-def retarget(model: Smplx, fit: Fit, m: mujoco.MjModel, qpos: np.ndarray):
-    """Mesh for each pose of our body. qpos (T, nq). Returns vertices (T, V, 3), SMPL-X
-    joints (T, 55, 3) and our matching joint centres (T, len(MATCH), 3), world, metres."""
+def bend_toes(model: Smplx, betas: np.ndarray, glob: np.ndarray, root: np.ndarray,
+              floor_z: float, max_deg: float = 60.0) -> np.ndarray:  # fmt: skip
+    """Bend each SMPL-X toe bone up (about the foot's lateral axis, at most max_deg) until the
+    toes no longer go below floor_z (world z, metres). Our foot is one rigid segment, so when
+    the heel lifts its toes would pivot into the floor where a real foot bends at the toes.
+    Returns the adjusted glob (55, 3, 3); the heel and the rest of the body are unchanged."""
+    glob = glob.copy()
+    for s in "lr":
+        toe = J[f"{s}_foot"]
+        idx = np.where(model.weights[:, toe] > 0.5)[0]
+        v, j = model.pose(betas, glob, root)
+        if v[idx, 2].min() >= floor_z:
+            continue
+        axis = glob[J[f"{s}_ankle"]] @ np.array([0.0, 1.0, 0.0])  # foot's lateral axis
+        # Smallest bend that clears the floor; if none does, the one keeping the toes highest
+        # (no bend included: the sole under the toe joint drops whichever way it turns).
+        degs = np.arange(-max_deg, max_deg + 1e-9, 2.0)
+        Rs = Rotation.from_rotvec(np.radians(degs)[:, None] * axis).as_matrix()
+        low = np.array([((v[idx] - j[toe]) @ Rb.T + j[toe])[:, 2].min() for Rb in Rs])
+        ok = np.where(low >= floor_z)[0]
+        pick = ok[np.argmin(np.abs(degs[ok]))] if len(ok) else int(np.argmax(low))
+        glob[toe] = Rs[pick] @ glob[toe]
+    return glob
+
+
+def retarget(model: Smplx, fit: Fit, m: mujoco.MjModel, qpos: np.ndarray,
+             floor_z: float | None = None):  # fmt: skip
+    """Mesh for each pose of our body. qpos (T, nq). floor_z: floor height (world z, m) to
+    keep the toes above (`bend_toes`), or None. Returns vertices (T, V, 3), SMPL-X joints
+    (T, 55, 3) and our matching joint centres (T, len(MATCH), 3), world, metres."""
     R, P = body_frames(m, qpos)
     betas, rest = fit.betas, fit.rest
     jr = model.rest_joints(betas)
@@ -269,6 +296,8 @@ def retarget(model: Smplx, fit: Fit, m: mujoco.MjModel, qpos: np.ndarray):
     for k in range(len(qpos)):
         glob = global_rotations(model, rest, {s: R[s][k] for s in R})
         root = P["pelvis"][k] - glob[0] @ hip_mid_rest
+        if floor_z is not None:
+            glob = bend_toes(model, betas, glob, root, floor_z)
         v, j = model.pose(betas, glob, root)
         verts.append(v)
         joints.append(j)

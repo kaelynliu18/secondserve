@@ -3,7 +3,13 @@ from __future__ import annotations
 import numpy as np
 
 from secondserve.sim.env import EnvConfig
-from secondserve.sim.optim import OptimConfig, actions, optimise_clip, sep_cma_es
+from secondserve.sim.optim import (
+    OptimConfig,
+    actions,
+    optimise_clip,
+    sep_cma_es,
+    window_cost,
+)
 from tests.test_rl import _env
 
 
@@ -30,6 +36,21 @@ def test_actions_interpolate_between_knots() -> None:
     x = np.array([[0.0, 1.0], [2.0, -2.0]]).ravel()  # 2 joints x 2 knots
     a = actions(x, n_act=2, knots=2, n_steps=3)
     assert np.allclose(a, [[0.0, 2.0], [0.5, 0.0], [1.0, -2.0]])
+
+
+def test_window_cost_adds_each_optional_term_with_its_weight() -> None:
+    """Known answer: two steps, joint MSE 0.01, pelvis 0.1 m, velocity MSE 2, foot MSE 0.04,
+    actions jumping by 1 over ctrl_dt 0.5 (squared rate 4 per joint, mean 2 over 2 joints)."""
+    out = {"joint_mse": np.array([0.01, 0.01]), "pelvis_err": np.array([0.1, 0.1]),
+           "vel_mse": np.array([2.0, 2.0]), "foot_mse": np.array([0.04, 0.04]),
+           "slip": np.array([0.0, 0.5])}  # fmt: skip
+    acts = np.array([[0.0, 0.0], [1.0, 0.0]])
+    base = OptimConfig()
+    assert np.isclose(window_cost(out, 2, base, acts, 0.5), 0.01 + 10 * 0.01)
+    cfg = OptimConfig(vel_weight=0.5, foot_weight=3.0, smooth_weight=0.25, slip_weight=2.0)
+    expected = 0.01 + 10 * 0.01 + 0.5 * 2.0 + 3.0 * 0.04 + 0.25 * 2.0 + 2.0 * 0.25
+    assert np.isclose(window_cost(out, 2, cfg, acts, 0.5), expected)
+    assert np.isclose(window_cost(out, 4, base), 0.11 + 5.0 * 0.25)  # half done: fall term
 
 
 def test_optimise_clip_stitches_windows_without_help_and_never_loses_to_zero() -> None:

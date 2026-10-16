@@ -19,18 +19,20 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import mujoco
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from train_tracker import load_clip, make_env, parse_env  # noqa: E402
+from train_tracker import load_clip, parse_env  # noqa: E402
 
 from secondserve.paths import MEDIA_DIR  # noqa: E402
 from secondserve.plots import animate_stick  # noqa: E402
 from secondserve.results import git_state  # noqa: E402
+from secondserve.sim.clips import ground_reference  # noqa: E402
+from secondserve.sim.env import EnvConfig, TrackingEnv  # noqa: E402
 from secondserve.sim.hit import racket_at_contact  # noqa: E402
 from secondserve.sim.optim import OptimConfig, fine_replay, optimise_clip  # noqa: E402
 
@@ -123,18 +125,32 @@ def main() -> None:
     p.add_argument("--pop", type=int, default=24)
     p.add_argument("--gens", type=int, default=300)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--vel-weight", type=float, default=0.0)
+    p.add_argument("--foot-weight", type=float, default=0.0)
+    p.add_argument("--smooth-weight", type=float, default=0.0)
+    p.add_argument("--slip-weight", type=float, default=0.0)
+    p.add_argument("--pelvis-weight", type=float, default=10.0)
+    p.add_argument(
+        "--ground-ref",
+        action="store_true",
+        help="track the reference with planted soles on the floor (ground_reference)",
+    )
     p.add_argument("--tag", default="")
     p.add_argument("--gif", action="store_true")
     a = p.parse_args()
     commit, dirty = git_state()
     env_kw = parse_env(a.env)
     clip = load_clip(a.clip)
-    env = make_env(a.seed, a.clip, env_kw)
+    if a.ground_ref:  # tracking target only; the joint angles are the recording's
+        clip = replace(clip, ref=ground_reference(clip.sim, clip.ref))
+    env = TrackingEnv(clip.sim, clip.ref, clip.end_points, config=EnvConfig(**env_kw), seed=a.seed)
     assert env.helper_scale == 0.0
     T = clip.ref.duration
     t_start, t_end = a.start * T, min(a.end * T, T - env.ctrl_dt)
     cfg = OptimConfig(window_s=a.window, step_s=a.step, knots=a.knots, pop=a.pop, gens=a.gens,
-                      seed=a.seed)  # fmt: skip
+                      seed=a.seed, vel_weight=a.vel_weight, foot_weight=a.foot_weight,
+                      smooth_weight=a.smooth_weight, slip_weight=a.slip_weight,
+                      pelvis_weight=a.pelvis_weight)  # fmt: skip
     out = Path("runs/optim") / (a.clip.replace(":", "_") + (f"_{a.tag}" if a.tag else ""))
     out.mkdir(parents=True, exist_ok=True)
     res = optimise_clip(env, cfg, t_start, t_end, log=lambda s: print(s, flush=True))
@@ -146,7 +162,8 @@ def main() -> None:
              **({f"contact_{k}": v for k, v in fine.items()} if fine else {}))  # fmt: skip
     windows = [{k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in w.items()}
                for w in res["windows"]]  # fmt: skip
-    meta = {"clip": a.clip, "env": env_kw, "optim": asdict(cfg), "start": a.start, "end": a.end,
+    meta = {"clip": a.clip, "ground_ref": a.ground_ref, "env": env_kw, "optim": asdict(cfg),
+            "start": a.start, "end": a.end,
             "commit": commit, "dirty": dirty, "summary": summary,
             "windows": windows}  # fmt: skip
     (out / "meta.json").write_text(json.dumps(meta, indent=1, default=float))

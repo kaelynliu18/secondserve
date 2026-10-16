@@ -12,6 +12,7 @@ from secondserve.mesh import (
     SMPLX_DIR,
     J,
     Smplx,
+    bend_toes,
     clothing_labels,
     clothing_offsets,
     global_rotations,
@@ -82,3 +83,29 @@ def test_clothes_hang_looser_toward_their_hems(smplx: Smplx) -> None:
     torso = smplx.weights.argmax(axis=1) == J["spine3"]
     assert shirt[torso].min() >= 0.015 and shirt.max() <= 0.04 + 1e-9
     assert shorts[z < jr[J["l_hip"], 2] - 0.15].mean() > shorts[z > jr[J["l_hip"], 2]].mean()
+
+
+def test_toes_bend_up_to_the_floor_and_the_heel_stays(smplx: Smplx) -> None:
+    """Heel raised: both feet pitched 15 degrees toe-down about the ankle, floor at the lowest
+    point of the rest of the foot (the ball). The toe bones bend to take most of the toes back
+    out of the floor (measured: 25 mm in to 9 mm; the pad under the toe joint stays below,
+    because a pivot at the joint cannot lift it), nothing outside the toes moves, and a floor
+    below the whole body bends nothing."""
+    smplx = replace(smplx, posedirs=np.zeros_like(smplx.posedirs))
+    betas = np.zeros(smplx.shapedirs.shape[2])
+    glob = np.broadcast_to(np.eye(3), (55, 3, 3)).copy()
+    pitch = Rotation.from_rotvec(np.radians(15.0) * np.array([0.0, 1.0, 0.0])).as_matrix()
+    for s in "lr":  # +y rotation turns +x (forward) toward -z: toes down
+        glob[J[f"{s}_ankle"]] = glob[J[f"{s}_foot"]] = pitch
+    root = smplx.rest_joints(betas)[0]
+    v0, _ = smplx.pose(betas, glob, root)
+    toe_w = smplx.weights[:, J["l_foot"]] + smplx.weights[:, J["r_foot"]]
+    ankle_w = smplx.weights[:, J["l_ankle"]] + smplx.weights[:, J["r_ankle"]]
+    floor = v0[ankle_w > 0.5, 2].min()
+    sink0 = floor - v0[toe_w > 0.5, 2].min()
+    assert sink0 > 0.02  # the rigid foot's toes are in the floor
+    v1, _ = smplx.pose(betas, bend_toes(smplx, betas, glob, root, floor), root)
+    sink1 = floor - v1[toe_w > 0.5, 2].min()
+    assert sink1 < 0.01 and sink1 < 0.4 * sink0
+    assert np.allclose(v1[toe_w < 1e-6], v0[toe_w < 1e-6], atol=1e-6)  # toe weights < 1e-6
+    assert np.allclose(bend_toes(smplx, betas, glob, root, v0[:, 2].min() - 0.01), glob)

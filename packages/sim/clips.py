@@ -90,6 +90,45 @@ def set_sole_condim(sim: mujoco.MjModel, condim: int) -> None:
             sim.geom_condim[g] = condim
 
 
+def ground_reference(sim: mujoco.MjModel, ref: Reference, max_shift: float = 0.03,
+                     cutoff_hz: float = 3.0, planted_speed: float = 0.3) -> Reference:  # fmt: skip
+    """The reference with its root moved along z so the lowest sole sphere of a planted foot
+    touches the floor. A foot counts as planted when its origin moves slower than
+    `planted_speed` m/s and its lowest sphere is within 5 cm of the floor. The shift is
+    interpolated across frames with no planted foot, low-passed at `cutoff_hz` and clipped to
+    `max_shift` m. Why: the Bath serve has one marker per foot, so the recorded soles drift
+    1.5 cm above to 4 cm below the floor while standing; a twin told to track that cannot
+    stand on its feet (light contact, flicker, sliding). Joint angles are unchanged.
+    Heights are measured normal to the floor plane (a sloped mound works too)."""
+    d = mujoco.MjData(sim)
+    fl = sim.geom("floor").id
+    mujoco.mj_kinematics(sim, d)
+    n, p0 = d.geom_xmat[fl].reshape(3, 3)[:, 2].copy(), d.geom_xpos[fl].copy()
+    feet = [sim.body(b).id for b in ("l_foot", "r_foot")]
+    spheres = [[g for g in range(sim.ngeom) if sim.geom_bodyid[g] == f
+                and sim.geom_type[g] == mujoco.mjtGeom.mjGEOM_SPHERE] for f in feet]  # fmt: skip
+    T = len(ref.qpos)
+    low, org = np.full((T, 2), np.inf), np.zeros((T, 2, 3))
+    for t, q in enumerate(ref.qpos):
+        d.qpos[:] = q
+        mujoco.mj_kinematics(sim, d)
+        for k, (f, gs) in enumerate(zip(feet, spheres, strict=True)):
+            org[t, k] = d.xpos[f]
+            low[t, k] = min((d.geom_xpos[g] - p0) @ n - sim.geom_size[g, 0] for g in gs)
+    speed = np.linalg.norm(np.gradient(org, 1.0 / ref.rate_hz, axis=0), axis=-1)
+    planted = (speed < planted_speed) & (low < 0.05)
+    has = planted.any(axis=1)
+    if not has.any():
+        return ref
+    shift = -np.where(planted, low, np.inf).min(axis=1)  # lowest planted sole to the floor
+    t = np.arange(T)
+    shift = np.interp(t, t[has], shift[has])
+    shift = np.clip(lowpass(shift[:, None], ref.rate_hz, cutoff_hz)[:, 0], -max_shift, max_shift)
+    qpos = ref.qpos.copy()
+    qpos[:, :3] += shift[:, None] * n  # root moves along the floor normal
+    return Reference.from_qpos(sim, qpos, ref.rate_hz)
+
+
 @dataclass
 class Clip:
     """sim: MuJoCo model with floor, soles and motors. kin: kinematic model (with marker
