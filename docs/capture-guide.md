@@ -38,8 +38,9 @@ If you have a tape measure, note each phone's distance to your serving spot and 
 
 ## What to record
 
-1. **Court clip, 10 seconds:** both phones recording, nobody in frame, so the court lines are
-   visible. This is for working out where the phones are.
+1. **Your height:** write it down (in cm). The software works out where the phones are from
+   your own body as you move (decision 020), and your height sets the scale. No court clip
+   is needed, and a court is not required.
 2. **Serves:** start both phones recording, walk to your spot, **clap once, loudly**, then
    serve 5 times at your normal pace. Stop both phones. The clap and the ball impacts line the
    two videos up in time.
@@ -53,8 +54,9 @@ Send the original files, not through messaging apps (they compress the video). A
 cable to the laptop is best. Put them in:
 
 ```
-data/sessions/<date>/front_court.mov   front_serves.mov
-                     side_court.mov    side_serves.mov
+data/sessions/<date>/front_serves.mov
+                     side_serves.mov
+                     height_cm.txt
 ```
 
 `data/` stays on the laptop and is never uploaded to GitHub.
@@ -62,5 +64,6 @@ data/sessions/<date>/front_court.mov   front_serves.mov
 ## What happens next
 
 The software finds your joints in every frame of both videos, works out where the phones
-were, lines the two videos up, and builds your serve in 3D. The first run is a test of the
+were from your body, lines the two videos up on the clap and the ball impacts, and builds
+your serve in 3D. The first run is a test of the
 pipeline on real footage; expect rough edges.
