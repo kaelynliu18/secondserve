@@ -35,6 +35,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 sys.path.insert(0, str(Path(__file__).parent))
 from train_tracker import load_clip  # noqa: E402
 
+from secondserve.capture.calibration import calibrate_from_body  # noqa: E402
 from secondserve.kinematics.cameras import look_at  # noqa: E402
 from secondserve.kinematics.multiview import (  # noqa: E402
     Keypoint,
@@ -81,6 +82,30 @@ def detector_keypoints(clip) -> list[Keypoint]:
     kps += [Keypoint("racket_butt", "racket"), Keypoint("racket_head", rb, tuple(rl)),
             Keypoint("racket_side_tape", rb, tuple(rl + [0.0, 0.12, 0.0]))]  # fmt: skip
     return kps
+
+
+def start_from_triangulation(model, cams, uv0, vis0, ix) -> np.ndarray:
+    """A first-frame pose from data only: pelvis at the triangulated hip midpoint, facing the
+    way the hips point (y to the left hip, z up), every joint at zero (straight limbs)."""
+    from secondserve.kinematics.cameras import triangulate
+
+    X = triangulate(cams, uv0, vis0)
+    lh, rh = X[ix["l_hip"]], X[ix["r_hip"]]
+    y = lh - rh
+    y[2] = 0.0
+    y /= np.linalg.norm(y)
+    z = np.array([0.0, 0.0, 1.0])
+    x = np.cross(y, z)
+    from scipy.spatial.transform import Rotation
+
+    q0 = np.zeros(model.nq)
+    for j in range(model.njnt):
+        if model.jnt_type[j] in (0, 1):  # free and ball joints: identity quaternion
+            adr = model.jnt_qposadr[j] + (3 if model.jnt_type[j] == 0 else 0)
+            q0[adr] = 1.0
+    q0[:3] = (lh + rh) / 2
+    q0[3:7] = Rotation.from_matrix(np.stack([x, y, z], axis=1)).as_quat()[[3, 0, 1, 2]]
+    return q0
 
 
 def joint_centres(model, q: np.ndarray) -> np.ndarray:
@@ -130,6 +155,12 @@ def main() -> None:
         help="then fit the whole serve at once (robust, smooth; fit_batch)",
     )
     p.add_argument("--smooth-px", type=float, default=50.0)
+    p.add_argument(
+        "--self-calib",
+        action="store_true",
+        help="calibrate the phones from the body keypoints instead of using the true "
+        "cameras, and start from a pose built from triangulated hips",
+    )
     p.add_argument("--robust-px", type=float, default=10.0)
     p.add_argument("--refit-hz", type=float, default=12.0)
     p.add_argument(
@@ -167,6 +198,31 @@ def main() -> None:
     dq = np.zeros(m.nv)
     dq[6:] = np.radians(5.0) * rng.choice([-1.0, 1.0], m.nv - 6)
     mujoco.mj_integratePos(m, q0, dq, 1.0)
+    if a.self_calib:
+        names = [k.name for k in kps]
+        ix = {n: i for i, n in enumerate(names)}
+        true_len = np.linalg.norm(X[:, ix["racket_butt"]] - X[:, ix["racket_head"]], axis=-1)
+        feet = tuple([ix[n] for n in names if n.startswith(f"{s_}_") and
+                      n.endswith(("heel", "toe_in", "toe_out"))] for s_ in "lr")  # fmt: skip
+        sizes = ((cams[0].width, cams[0].height), (cams[1].width, cams[1].height))
+        known = (ix["racket_butt"], ix["racket_head"], float(np.median(true_len)))
+        head_kps, stance = [ix["neck"], ix["head_top"]], slice(0, int(0.3 * FPS))
+        cal = calibrate_from_body(uv, vis, (cams[0].f, cams[1].f), sizes, known, feet,
+                                  head_kps, stance)  # fmt: skip
+        est = list(cal.cams)
+        dist_true = np.linalg.norm(cams[0].centre - cams[1].centre)
+        dist_est = np.linalg.norm(est[0].centre - est[1].centre)
+
+        def ang(c):
+            return np.degrees(np.arccos(np.clip(c[0].R[2] @ c[1].R[2], -1, 1)))
+
+        h_est = f"{est[0].centre[2]:.2f}, {est[1].centre[2]:.2f}"
+        h_true = f"{cams[0].centre[2]:.2f}, {cams[1].centre[2]:.2f}"
+        print(f"self-calibration: inliers {cal.inlier_share * 100:.0f}%; phone spacing "
+              f"{dist_est:.3f} m vs {dist_true:.3f} m; angle between views {ang(est):.2f} vs "
+              f"{ang(cams):.2f} deg; phone heights {h_est} m vs {h_true} m")  # fmt: skip
+        cams = est
+        q0 = start_from_triangulation(m, cams, uv[:, 0], vis[:, 0], ix)
     if a.refit:
         res = fit_smooth_refit(m, cams, kps, uv, vis, q0, FPS, a.refit_hz, a.refit, a.prior,
                                a.limits)  # fmt: skip

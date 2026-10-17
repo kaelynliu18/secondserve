@@ -1,0 +1,36 @@
+from __future__ import annotations
+
+import numpy as np
+
+from secondserve.capture.calibration import calibrate_from_body
+from secondserve.kinematics.multiview import keypoint_positions, project_all
+from tests.test_multiview import _kin_model, _smooth_motion, _toy_keypoints, _two_phones
+
+
+def test_two_phones_recovered_from_the_body_alone() -> None:
+    """Known answer: two cameras 90 degrees apart see a toy body moving; from the keypoints
+    alone (plus one known length) the calibration recovers their spacing and the angle
+    between their views. The floor estimate is not checked here: the toy's foot points sit
+    on swinging legs, not on soles at rest; it is checked on the serve in
+    scripts/m4_synthetic_fit.py --self-calib."""
+    m = _kin_model()
+    q = _smooth_motion(m, T=120)
+    kps = _toy_keypoints(m)
+    names = [k.name for k in kps]
+    ix = {n: i for i, n in enumerate(names)}
+    cams = _two_phones()
+    X = keypoint_positions(m, q, kps)
+    uv, vis = project_all(cams, X)
+    length = float(np.linalg.norm(X[0, ix["thorax_a"]] - X[0, ix["thorax_b"]]))
+    cal = calibrate_from_body(
+        uv, vis, (cams[0].f, cams[1].f), ((1920, 1080), (1920, 1080)),
+        (ix["thorax_a"], ix["thorax_b"], length),
+        ([ix["l_foot_a"], ix["l_foot_b"]], [ix["r_foot_a"], ix["r_foot_b"]]),
+        [ix["head_a"], ix["head_b"]], slice(0, 30),
+    )  # fmt: skip
+    a, b = cal.cams
+    true_gap = np.linalg.norm(cams[0].centre - cams[1].centre)
+    assert abs(np.linalg.norm(a.centre - b.centre) - true_gap) < 0.01 * true_gap
+    angle = np.degrees(np.arccos(np.clip(a.R[2] @ b.R[2], -1, 1)))
+    true_angle = np.degrees(np.arccos(np.clip(cams[0].R[2] @ cams[1].R[2], -1, 1)))
+    assert abs(angle - true_angle) < 0.5
