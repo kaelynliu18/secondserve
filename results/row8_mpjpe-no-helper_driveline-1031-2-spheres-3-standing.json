@@ -1,0 +1,11 @@
+{
+  "row": 8,
+  "metric": "MPJPE, no helper",
+  "dataset": "driveline:1031_2:spheres:3:standing",
+  "value": 64.6,
+  "unit": "mm",
+  "commit": "c67b396",
+  "dirty": false,
+  "date": "2026-10-17",
+  "notes": "validation (other motion); run driveline_1031_2_spheres_3_standing_grounded_smooth, code 2ebdf25; root-relative, joint centres of the human bodies, against the recording; success True; G-MPJPE 67 mm, PA-MPJPE 34 mm, velocity error 23.2 mm/frame and acceleration error 19.9 mm/frame^2 at 30 fps; metrics from scripts/research_metrics.py"
+}

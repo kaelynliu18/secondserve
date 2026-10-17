@@ -1,0 +1,11 @@
+{
+  "row": 8,
+  "metric": "MPJPE, no helper",
+  "dataset": "bath:93",
+  "value": 95.6,
+  "unit": "mm",
+  "commit": "c67b396",
+  "dirty": false,
+  "date": "2026-10-17",
+  "notes": "held-out test; run bath_93_test_heldout, code be0f2ac; root-relative, joint centres of the human bodies, against the recording; success True; G-MPJPE 100 mm, PA-MPJPE 48 mm, velocity error 20.6 mm/frame and acceleration error 14.4 mm/frame^2 at 30 fps; metrics from scripts/research_metrics.py"
+}
