@@ -1,17 +1,16 @@
-"""Shaded 3D clip of a twin run, with the recording as a translucent ghost.
+"""3D clip of a twin run: the simulated body itself, with the recording as a translucent
+copy of the same body.
 
 Usage:
     uv run python scripts/render_twin.py --clip bath:39 --run runs/optim/bath_39_scored
     uv run python scripts/render_twin.py --clip bath:39            # the recording alone
-    uv run python scripts/render_twin.py --clip bath:39 --capsules # the capsule mannequin
-    uv run python scripts/render_twin.py --clip bath:39 --run ... --clothes  # clothed body
+    uv run python scripts/render_twin.py --clip bath:39 --run ... --mesh  # SMPL-X hologram
 
-The body is the SMPL-X mesh (`secondserve.mesh`), a glowing blue hologram with the recording
-as a faint white ghost (--clothes for the clothed look), when `data/models/smplx/` has the model,
-otherwise the capsule mannequin. The mesh's shape and trunk alignment are calibrated on the
-recording, and the racket is drawn in the mesh's hand (it can sit a few centimetres from
-the simulated hand; the physics is unchanged). Writes media/m3_twin_<clip>[_<tag>].gif.
-Slow motion: --slow times slower than real time.
+Default: the bodies MuJoCo simulates (capsule segments), so twin and recording are drawn with
+identical shapes and any gap is a real difference in motion. --mesh draws an SMPL-X body
+posed from the joint angles instead (display only, for the M7 viewer); it cannot line up
+exactly with the simulated body, which made the twin look off (user, 2026-10-17). Writes
+media/m3_twin_<clip>[_<tag>].gif. Slow motion: --slow times slower than real time.
 """
 
 from __future__ import annotations
@@ -80,7 +79,9 @@ def main() -> None:
     p.add_argument("--fps", type=float, default=30.0)
     p.add_argument("--size", type=int, default=420)
     p.add_argument("--tag", default="")
-    p.add_argument("--capsules", action="store_true", help="capsule mannequin, not SMPL-X")
+    p.add_argument("--mesh", action="store_true",
+                   help="SMPL-X hologram (display mesh posed from the joint angles); default: the "
+                        "simulated body itself")  # fmt: skip
     p.add_argument("--clothes", action="store_true", help="clothed SMPL-X, not the hologram")
     a = p.parse_args()
     clip = load_clip(a.clip)
@@ -97,7 +98,7 @@ def main() -> None:
     keep = np.searchsorted(t, np.arange(t[0], t[-1], 1.0 / (a.fps * a.slow)))
     keep = np.unique(np.clip(keep, 0, len(t) - 1))
     g = None if ghost is None else ghost[keep]
-    if a.capsules or not (SMPLX_DIR / "SMPLX_NEUTRAL.npz").exists():
+    if not a.mesh or not (SMPLX_DIR / "SMPLX_NEUTRAL.npz").exists():
         frames = render_frames(clip.sim, q[keep], racket=racket, ghost=g, size=(a.size, a.size))
     else:
         frames = mesh_frames(clip, q[keep], g, racket, (a.size, a.size), a.clothes)

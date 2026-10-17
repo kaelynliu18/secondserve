@@ -134,7 +134,7 @@ def render_frames(
             lt.type = mujoco.mjtLightType.mjLIGHT_DIRECTIONAL
             scn.nlight += 1
         frames.append(_background(r.render()))
-        r.close()
+    r.close()
     return frames
 
 

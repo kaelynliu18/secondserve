@@ -27,7 +27,7 @@ Rows 8 and 9 (M3) are measured; the rest are "not yet measured".
 
 ## Latest demo clip
 
-`media/m3_twin_bath.gif`: the serve twin in 3D (blue hologram) against the recording (white ghost).
+`media/m3_twin_bath.gif`: the serve twin's simulated body against the recording (translucent copy of the same body).
 Index of clips: `media/README.md`.
 
 ## How to run
