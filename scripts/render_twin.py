@@ -76,13 +76,12 @@ def stick_points(
     clip, q: np.ndarray, racket
 ) -> tuple[np.ndarray, list[tuple[int, int]], list[int]]:
     """(T, N, 3) world points: every body's origin (its joint centre) plus the hand, foot and
-    head ends and the racket head; the links between them; and the racket link indices."""
+    head ends; the links between them; and the indices of links to highlight (none: the
+    racket is drawn as a racket by `racket_shape`)."""
     m, d = clip.sim, mujoco.MjData(clip.sim)
     bodies = list(range(1, m.nbody))
     ends = [clip.end_points[k] for k in ("r_hand", "l_hand", "r_foot", "l_foot", "head")
             if k in clip.end_points]  # fmt: skip
-    if racket:
-        ends.append(racket)
     pts = []
     for qk in q:
         d.qpos[:] = qk
@@ -94,10 +93,39 @@ def stick_points(
              if m.body_parentid[b] in bodies]  # fmt: skip
     for k, (b, _) in enumerate(ends):
         links.append((bodies.index(m.body(b).id), len(bodies) + k))
+    return np.array(pts), links, []
 
-    racket_body = [i for i, b in enumerate(bodies) if m.body(b).name == "racket"]
-    hot = [i for i, (a, b) in enumerate(links) if a in racket_body or b in racket_body]
-    return np.array(pts), links, hot
+
+# Racket outline (metres): an oval head of a standard frame, 34 x 26 cm, and a throat that
+# starts 13 cm below the head.
+HEAD_HALF_LENGTH, HEAD_HALF_WIDTH, THROAT = 0.17, 0.13, 0.13
+
+
+def racket_shape(clip, q: np.ndarray, racket) -> list[list[np.ndarray]] | None:
+    """Per frame, the racket as polylines (world frame, metres): the handle (butt to throat),
+    the throat (two lines meeting at the handle's end) and the head (closed oval in the string
+    plane, centred on the racket head point). None without a racket."""
+    if not racket:
+        return None
+    m, d = clip.sim, mujoco.MjData(clip.sim)
+    body, local = racket
+    th = np.linspace(0.0, 2 * np.pi, 33)
+    out = []
+    for qk in q:
+        d.qpos[:] = qk
+        mujoco.mj_kinematics(m, d)
+        R = d.body(body).xmat.reshape(3, 3)
+        butt = d.body(body).xpos.copy()
+        c = butt + R @ np.asarray(local)
+        u = (c - butt) / np.linalg.norm(c - butt)  # along the racket, toward the head
+        v = R[:, 1] - (R[:, 1] @ u) * u  # across the face, in the string plane
+        v /= np.linalg.norm(v)
+        a, b = HEAD_HALF_LENGTH, HEAD_HALF_WIDTH
+        head = c + np.outer(np.cos(th), a * u) + np.outer(np.sin(th), b * v)
+        apex = c - (a + THROAT) * u
+        sides = [c + a * np.cos(np.pi + s_) * u + b * np.sin(np.pi + s_) * v for s_ in (-0.6, 0.6)]
+        out.append([np.array([butt, apex]), np.array([sides[0], apex, sides[1]]), head])
+    return out
 
 
 def stick_frames(clip, q, ghost, racket, size, slow_start=120.0, slow_end=170.0):
@@ -110,6 +138,8 @@ def stick_frames(clip, q, ghost, racket, size, slow_start=120.0, slow_end=170.0)
 
     P, links, hot = stick_points(clip, q, racket)
     G = None if ghost is None else stick_points(clip, ghost, racket)[0]
+    RP = racket_shape(clip, q, racket)
+    RG = None if ghost is None else racket_shape(clip, ghost, racket)
     half = 0.85  # metres either side of the pelvis; height shown: 0 to 2.6 m (racket overhead)
     frames = []
     for k in range(len(P)):
@@ -123,6 +153,10 @@ def stick_frames(clip, q, ghost, racket, size, slow_start=120.0, slow_end=170.0)
                 c = "#D9822B" if i in hot else col
                 ax.plot(*X[k, [a, b]].T, color=c, lw=lw, alpha=alpha, solid_capstyle="round")
             ax.scatter(*X[k].T, s=14, color=col, alpha=alpha, depthshade=False)
+        for shape, alpha in ((RG, 0.45), (RP, 1.0)):
+            if shape is not None:
+                for line in shape[k]:
+                    ax.plot(*line.T, color="#D9822B", lw=3.0, alpha=alpha, solid_capstyle="round")
         ax.set_xlim(cx - half, cx + half)
         ax.set_ylim(cy - half, cy + half)
         ax.set_zlim(0.0, 2.6)
