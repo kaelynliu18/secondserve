@@ -1,16 +1,17 @@
-"""3D clip of a twin run: the simulated body itself, with the recording as a translucent
-copy of the same body.
+"""3D clip of a twin run: stick figures of the simulated twin (blue) and the recording (grey).
 
 Usage:
     uv run python scripts/render_twin.py --clip bath:39 --run runs/optim/bath_39_scored
     uv run python scripts/render_twin.py --clip bath:39            # the recording alone
-    uv run python scripts/render_twin.py --clip bath:39 --run ... --mesh  # SMPL-X hologram
+    uv run python scripts/render_twin.py --clip bath:39 --run ... --solid  # capsule bodies
+    uv run python scripts/render_twin.py --clip bath:39 --run ... --mesh   # SMPL-X hologram
 
-Default: the bodies MuJoCo simulates (capsule segments), so twin and recording are drawn with
-identical shapes and any gap is a real difference in motion. --mesh draws an SMPL-X body
-posed from the joint angles instead (display only, for the M7 viewer); it cannot line up
-exactly with the simulated body, which made the twin look off (user, 2026-10-17). Writes
-media/m3_twin_<clip>[_<tag>].gif. Slow motion: --slow times slower than real time.
+Default: each dot is a simulated joint centre (plus hand, foot, head and racket ends), each
+line a body segment: the same joints the optimiser compares with the recording, so any gap
+is a real difference in motion. --solid draws the simulated capsule bodies; --mesh an SMPL-X
+body posed from the joint angles (display only, for the M7 viewer), which cannot line up
+exactly with the simulated body (user, 2026-10-17). Writes media/m3_twin_<clip>[_<tag>].gif.
+Slow motion: --slow times slower than real time.
 """
 
 from __future__ import annotations
@@ -71,6 +72,73 @@ def mesh_frames(clip, q, ghost, racket, size, clothes=False):
                               offsets=clothing_offsets(model, labels))  # fmt: skip
 
 
+def stick_points(
+    clip, q: np.ndarray, racket
+) -> tuple[np.ndarray, list[tuple[int, int]], list[int]]:
+    """(T, N, 3) world points: every body's origin (its joint centre) plus the hand, foot and
+    head ends and the racket head; the links between them; and the racket link indices."""
+    m, d = clip.sim, mujoco.MjData(clip.sim)
+    bodies = list(range(1, m.nbody))
+    ends = [clip.end_points[k] for k in ("r_hand", "l_hand", "r_foot", "l_foot", "head")
+            if k in clip.end_points]  # fmt: skip
+    if racket:
+        ends.append(racket)
+    pts = []
+    for qk in q:
+        d.qpos[:] = qk
+        mujoco.mj_kinematics(m, d)
+        row = [d.xpos[b].copy() for b in bodies]
+        row += [d.body(b).xpos + d.body(b).xmat.reshape(3, 3) @ np.asarray(loc) for b, loc in ends]
+        pts.append(row)
+    links = [(bodies.index(m.body_parentid[b]), bodies.index(b)) for b in bodies
+             if m.body_parentid[b] in bodies]  # fmt: skip
+    for k, (b, _) in enumerate(ends):
+        links.append((bodies.index(m.body(b).id), len(bodies) + k))
+    hot = [i for i, (a, b) in enumerate(links) if "racket" in (m.body(bodies[a]).name if a < len(bodies) else "",
+                                                               m.body(bodies[b]).name if b < len(bodies) else "racket_end")]  # fmt: skip
+    return np.array(pts), links, hot
+
+
+def stick_frames(clip, q, ghost, racket, size, slow_start=120.0, slow_end=170.0):
+    """Stick figures in 3D: the twin in blue, the recording in grey, racket in orange; the
+    view follows the pelvis and turns slowly so depth reads."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    P, links, hot = stick_points(clip, q, racket)
+    G = None if ghost is None else stick_points(clip, ghost, racket)[0]
+    half = 0.85  # metres either side of the pelvis; height shown: 0 to 2.6 m (racket overhead)
+    frames = []
+    for k in range(len(P)):
+        fig = plt.figure(figsize=(size[0] / 100, size[1] / 100), dpi=100)
+        ax = fig.add_subplot(projection="3d")
+        cx, cy = P[k, 0, 0], P[k, 0, 1]
+        for X, col, lw, alpha in ((G, "#9AA3AF", 4.0, 0.8), (P, "#2F5A8A", 4.0, 1.0)):
+            if X is None:
+                continue
+            for i, (a, b) in enumerate(links):
+                c = "#D9822B" if i in hot else col
+                ax.plot(*X[k, [a, b]].T, color=c, lw=lw, alpha=alpha, solid_capstyle="round")
+            ax.scatter(*X[k].T, s=14, color=col, alpha=alpha, depthshade=False)
+        ax.set_xlim(cx - half, cx + half)
+        ax.set_ylim(cy - half, cy + half)
+        ax.set_zlim(0.0, 2.6)
+        ax.set_box_aspect((2 * half, 2 * half, 2.6), zoom=1.35)
+        ax.view_init(
+            elev=8, azim=slow_start + (slow_end - slow_start) * k / max(len(P) - 1, 1) - 90
+        )
+        ax.set_axis_off()
+        xx, yy = np.meshgrid([cx - half, cx + half], [cy - half, cy + half])
+        ax.plot_surface(xx, yy, np.zeros_like(xx), color="#E3E6EA", alpha=0.6)
+        fig.subplots_adjust(0, 0, 1, 1)
+        fig.canvas.draw()
+        frames.append(np.asarray(fig.canvas.buffer_rgba())[..., :3].copy())
+        plt.close(fig)
+    return frames
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--clip", required=True)
@@ -79,6 +147,11 @@ def main() -> None:
     p.add_argument("--fps", type=float, default=30.0)
     p.add_argument("--size", type=int, default=420)
     p.add_argument("--tag", default="")
+    p.add_argument(
+        "--solid",
+        action="store_true",
+        help="the simulated body's capsules instead of stick figures",
+    )
     p.add_argument("--mesh", action="store_true",
                    help="SMPL-X hologram (display mesh posed from the joint angles); default: the "
                         "simulated body itself")  # fmt: skip
@@ -98,7 +171,9 @@ def main() -> None:
     keep = np.searchsorted(t, np.arange(t[0], t[-1], 1.0 / (a.fps * a.slow)))
     keep = np.unique(np.clip(keep, 0, len(t) - 1))
     g = None if ghost is None else ghost[keep]
-    if not a.mesh or not (SMPLX_DIR / "SMPLX_NEUTRAL.npz").exists():
+    if not a.mesh and not a.solid:
+        frames = stick_frames(clip, q[keep], g, racket, (a.size, a.size))
+    elif not a.mesh or not (SMPLX_DIR / "SMPLX_NEUTRAL.npz").exists():
         frames = render_frames(clip.sim, q[keep], racket=racket, ghost=g, size=(a.size, a.size))
     else:
         frames = mesh_frames(clip, q[keep], g, racket, (a.size, a.size), a.clothes)

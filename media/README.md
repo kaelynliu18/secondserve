@@ -1,9 +1,10 @@
 # Media
 
 One short clip or plot per pipeline stage. In the stick-figure simulation clips, lines are the
-simulated body and dots are the recording. In the 3D clips (`m3_twin_*`), the solid body is the
-simulated twin, drawn as the capsule segments MuJoCo simulates, and the translucent copy of the
-same body is the recording. `render_twin.py --mesh` draws an SMPL-X hologram instead: a
+simulated body and dots are the recording. In the 3D clips (`m3_twin_*`), the blue stick figure is
+the simulated twin (its joint centres, the joints the optimiser compares) and the grey one the
+recording; `render_twin.py --solid` draws the simulated capsule bodies, and `--mesh` an SMPL-X
+hologram: a
 display mesh (non-commercial licence, `docs/licenses.md`) posed from the joint angles, which
 cannot line up exactly with the simulated body.
 
