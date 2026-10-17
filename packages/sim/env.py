@@ -56,6 +56,19 @@ class EnvConfig:
     # stance_leg_scale x the stiffness. Springs toward the recorded angles on a planted leg
     # pushed the foot 5-13 cm off its spot within 0.13 s (policy-off probe, 2026-10-11).
     stance_leg_scale: float = 1.0
+    # Same for the ankle dofs of a foot on the ground. With one marker per foot (Bath) the
+    # recorded ankle angle is noisy, and the stance spring toward it rocked the planted foot:
+    # it turned at 100-125 deg/s in contact against 35 in the recording, and the soles skidded
+    # (2026-10-16). A low scale lets the ground, not the noise, set a planted foot's angle.
+    stance_ankle_scale: float = 1.0
+    # Foot plant: a sole sphere that the recording has on the floor (within `plant_on_floor`
+    # m) but the twin holds above it is pressed down by that leg's own hip, knee and ankle
+    # torques (J^T F on the leg dofs only, clipped at the motor ceilings like every other
+    # torque; no force on the root, so no outside help). Stiffness in body weights per metre
+    # of hover, critically damped for a 5 kg effective foot mass. The front foot hovered
+    # 1-3 cm over the floor while the recording stood on it (2026-10-16). 0 disables.
+    plant_gain_bw_per_m: float = 0.0
+    plant_on_floor: float = 0.01
     # Extra rotor inertia (kg m^2) on the ankle dofs. The foot (1.5 kg, about 0.003 kg m^2)
     # chattered on the floor: with the policy and helper off the standing foot was airborne
     # 19% of the first 0.4 s; 0.02 cut that to 5% (probe, 2026-10-11). Same device as the
@@ -150,12 +163,17 @@ class TrackingEnv:
         self._floor = next((g for g in range(model.ngeom) if model.geom(g).name == "floor"), None)
         self._stiff, self._k, self._c = self._stance_gains(names)
         self._rec_contact = self._recorded_contact() if self.cfg.support_follows_recording else None
+        self._plant = self._plant_setup(names) if self.cfg.plant_gain_bw_per_m > 0 else None
         if self.cfg.own_need_margin > 0:
             self._raise_to_own_need()
         self._damp0 = self.m.dof_damping[self._stiff] - self._c  # damping without the spring's
         self._leg = np.array([
             n[0] if n[:2] in ("r_", "l_") and any(k in n for k in self.cfg.stance_leg_keys)
             else "" for n in (names[i] for i in self._stiff)
+        ])  # fmt: skip
+        self._ankle = np.array([
+            n[0] if n[:2] in ("r_", "l_") and "ankle" in n else ""
+            for n in (names[i] for i in self._stiff)
         ])  # fmt: skip
         self._foot_body = {
             side: self.m.body(f"{side}_foot").id for side in "rl"
@@ -212,6 +230,68 @@ class TrackingEnv:
                     out[int(m.geom_bodyid[g])][f] = True
         return out
 
+    def _plant_setup(self, names: list[str]) -> dict | None:
+        """For the foot plant: sole sphere ids, (T, n) bool of which the recording has on the
+        floor, and per sphere the joint dofs of its leg (hip, knee, ankle)."""
+        if self._floor is None:
+            return None
+        m, d = self.m, mujoco.MjData(self.m)
+        soles = sorted(g for g in self._soles if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_SPHERE)
+        on = np.zeros((len(self.ref.qpos), len(soles)), bool)
+        for f, q in enumerate(self.ref.qpos):
+            d.qpos[:] = q
+            mujoco.mj_kinematics(m, d)
+            n = d.geom_xmat[self._floor].reshape(3, 3)[:, 2]
+            h = (d.geom_xpos[soles] - d.geom_xpos[self._floor]) @ n - m.geom_size[soles, 0]
+            on[f] = h < self.cfg.plant_on_floor
+        legs = []
+        for g in soles:
+            side = m.body(m.geom_bodyid[g]).name[0]
+            legs.append(np.array([i for i, nm in enumerate(names) if nm.startswith(f"{side}_")
+                                  and any(k in nm for k in ("hip", "knee", "ankle"))]))  # fmt: skip
+        return {"soles": soles, "on": on, "legs": legs}
+
+    def _plant_torque(self, t: float) -> np.ndarray:
+        """Leg torques (nv,) bringing hovering feet down onto the floor (see
+        `plant_gain_bw_per_m`). Per foot: the hip, knee and ankle accelerations (least squares)
+        that move the mean of its hovering soles' bottom points straight down, without turning
+        the foot, at (k h + c v) / 5 kg; torques = the leg's own mass matrix times those. A
+        force pushed through the leg (J^T F) spun the light foot instead: at a stance frame of
+        the serve it sent the toes down at 145 m/s^2 and the heel up at 30 (2026-10-16).
+        Uses the current kinematics and mass matrix in self.d."""
+        tau = np.zeros(self.m.nv)
+        pl = self._plant
+        f = min(int(round(t * self.ref.rate_hz)), len(self.ref.qpos) - 1)
+        k = self.cfg.plant_gain_bw_per_m * self.mass * G
+        c = 2.0 * np.sqrt(k * 5.0)
+        n = self.d.geom_xmat[self._floor].reshape(3, 3)[:, 2]
+        p0 = self.d.geom_xpos[self._floor]
+        jp, jr = np.zeros((3, self.m.nv)), np.zeros((3, self.m.nv))
+        M = None
+        feet: dict[int, list] = {}
+        for i, g in enumerate(pl["soles"]):
+            if not pl["on"][f, i]:
+                continue
+            p = self.d.geom_xpos[g] - self.m.geom_size[g, 0] * n  # bottom of the sphere
+            if (p - p0) @ n > 0.0:
+                feet.setdefault(int(self.m.geom_bodyid[g]), []).append((p, i))
+        for body, pts in feet.items():
+            p = np.mean([x[0] for x in pts], axis=0)
+            h = (p - p0) @ n
+            mujoco.mj_jac(self.m, self.d, jp, jr, p, body)
+            vn = (jp @ self.d.qvel) @ n
+            a = max(k * h + c * vn, 0.0) / 5.0  # press only, never pull up
+            if a == 0.0:
+                continue
+            if M is None:
+                M = np.zeros((self.m.nv, self.m.nv))
+                mujoco.mj_fullM(self.m, self.d, M)
+            leg = pl["legs"][pts[0][1]]
+            J6 = np.vstack([jr[:, leg], jp[:, leg]])
+            qacc = np.linalg.lstsq(J6, np.r_[np.zeros(3), -a * n], rcond=None)[0]
+            tau[leg] += M[np.ix_(leg, leg)] @ qacc
+        return tau
+
     def _raise_to_own_need(self) -> None:
         """Raise actuator gears (the model is a private copy) so each ceiling covers
         `own_need_margin` x the recording's peak need; stance stiffness is rescaled to match."""
@@ -261,12 +341,14 @@ class TrackingEnv:
             self._stiff, self._k, self._c = self._stance_gains(dof_names(m))
 
     def _stiff_scale(self, bodies_touching: set[int]) -> np.ndarray | float:
-        """Per stiff dof scale: `stance_leg_scale` on the hip and knee dofs of a leg whose foot
+        """Per stiff dof scale: `stance_leg_scale` on the hip and knee dofs and
+        `stance_ankle_scale` on the ankle dofs of a leg whose foot
         touches the ground, 1 elsewhere. Updates the implicit damping to match."""
-        if self.cfg.stance_leg_scale == 1.0:
+        if self.cfg.stance_leg_scale == 1.0 and self.cfg.stance_ankle_scale == 1.0:
             return 1.0
         planted = {side for side, b in self._foot_body.items() if b in bodies_touching}
         s = np.where(np.isin(self._leg, list(planted)), self.cfg.stance_leg_scale, 1.0)
+        s = np.where(np.isin(self._ankle, list(planted)), self.cfg.stance_ankle_scale, s)
         self.m.dof_damping[self._stiff] = self._damp0 + s * self._c
         return s
 
@@ -391,6 +473,8 @@ class TrackingEnv:
                 f = min(int(round(t * self.ref.rate_hz)), len(self.ref.qpos) - 1)
                 touching = [(p, b) for p, b in touching if self._rec_contact[b][f]]
             tau = self._ground_support(tau, touching)
+        if self._plant is not None:
+            tau += self._plant_torque(t)
         return tau
 
     def _ground_support(

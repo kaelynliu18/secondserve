@@ -4,7 +4,12 @@ Instead of a learned policy, each window of the clip gets open-loop corrections 
 computed-torque controller's joint targets: one smooth curve per actuated joint, linear
 between `knots` evenly spaced control points, in policy action units (x `action_scale` rad).
 Separable CMA-ES tunes them to minimise joint-angle error against the recording, plus a
-pelvis-position term and a penalty for falling. Windows overlap: each starts from the state
+pelvis-position term and a penalty for falling. Optional terms (off by default) make the
+twin move like the recording rather than only pass through its poses: joint-velocity error,
+foot-position error (feet planted where the recording plants them), foot slip (horizontal
+foot speed while the recording's foot is planted), sole contact (a sole point the recording
+has on the floor may not hover above it) and the step-to-step change in the actions (no
+chattering targets). Windows overlap: each starts from the state
 the previous window's best solution reached after `step_s`, so the stitched rollout is one
 continuous simulation with no resets and no helper.
 
@@ -33,6 +38,22 @@ class OptimConfig:
     seed: int = 0
     pelvis_weight: float = 10.0  # per m^2 of pelvis position error, against rad^2 of joints
     fall_weight: float = 5.0  # x (1 - share of the window completed)^2
+    vel_weight: float = 0.0  # per (rad/s)^2 of joint-velocity error
+    foot_weight: float = 0.0  # per m^2 of foot position error (both feet)
+    smooth_weight: float = 0.0  # per (action unit / s)^2 of action change
+    slip_weight: float = 0.0  # per (m/s)^2 of foot slip while the recording's foot is planted
+    sole_weight: float = 0.0  # per m^2 of hover, summed over the recording's grounded soles
+    # per rad^2 of pelvis orientation error. Joint angles are relative to the parent, so
+    # without it the whole body could face the wrong way at no cost: the serve twin reached
+    # contact with the hips 40 degrees under-rotated (2026-10-16).
+    pelvis_rot_weight: float = 0.0
+
+
+# The recording's foot counts as planted when its origin (the ankle) is below this height
+# (m) and slower than this speed (m/s); Bath standing ankles sit 6-11 cm up.
+PLANTED_Z, PLANTED_SPEED = 0.13, 0.3
+# A sole sphere counts as on the floor in the recording within this height (m).
+SOLE_ON_FLOOR = 0.01
 
 
 def sep_cma_es(
@@ -98,16 +119,27 @@ def rollout(
     env: TrackingEnv, t0: float, q0: np.ndarray, v0: np.ndarray, acts: np.ndarray,
 ) -> dict:  # fmt: skip
     """Run `acts` from state (q0, v0) at t0. Returns times, qpos, qvel (one row per control
-    step completed), per-step joint MSE (rad^2) and pelvis error (m), and whether it fell."""
+    step completed), per-step joint MSE (rad^2), pelvis error (m), joint-velocity MSE
+    ((rad/s)^2), mean squared foot position error (m^2), squared horizontal foot speed summed
+    over the feet the recording has planted ((m/s)^2), squared hover (m^2) summed over the
+    sole spheres the recording has on the floor, and whether it fell."""
     set_state(env, t0, q0, v0)
-    ts, qs, vs, jerr, perr = [], [], [], [], []
+    ts, qs, vs, jerr, perr, verr, ferr, slip, rerr = [], [], [], [], [], [], [], [], []
+    feet = [env.m.body(b).id for b in ("l_foot", "r_foot")]
+    rd = mujoco.MjData(env.m)
+    prev = prev_r = None
+    fl = env.m.geom("floor").id
+    soles = [g for g in range(env.m.ngeom) if env.m.geom_bodyid[g] in feet
+             and env.m.geom_type[g] == mujoco.mjtGeom.mjGEOM_SPHERE]  # fmt: skip
+    rad = env.m.geom_size[soles, 0]
+    hover = []
     fell = False
     for a in acts:
         _, _, done, info = env.step(a)
         if info.get("unstable"):
             fell = True
             break
-        q_r, _ = env._ref_state(env.time)
+        q_r, v_r = env._ref_state(env.time)
         e = np.zeros(env.m.nv)
         mujoco.mj_differentiatePos(env.m, e, 1.0, env.d.qpos, q_r)
         ts.append(env.time)
@@ -115,11 +147,31 @@ def rollout(
         vs.append(env.d.qvel.copy())
         jerr.append(float(np.mean(e[env.joint_dofs] ** 2)))
         perr.append(float(np.linalg.norm(env.d.qpos[:3] - q_r[:3])))
+        rerr.append(float(np.sum(e[3:6] ** 2)))  # free joint: dofs 3-5 are the rotation
+        verr.append(float(np.mean((env.d.qvel[env.joint_dofs] - v_r[env.joint_dofs]) ** 2)))
+        rd.qpos[:] = q_r
+        mujoco.mj_kinematics(env.m, rd)
+        ferr.append(float(np.mean(np.sum((env.d.xpos[feet] - rd.xpos[feet]) ** 2, axis=1))))
+        cur, cur_r = env.d.xpos[feet].copy(), rd.xpos[feet].copy()
+        if prev is None:
+            slip.append(0.0)
+        else:
+            sp = np.linalg.norm(cur[:, :2] - prev[:, :2], axis=1) / env.ctrl_dt
+            sp_r = np.linalg.norm(cur_r - prev_r, axis=1) / env.ctrl_dt
+            planted = (cur_r[:, 2] < PLANTED_Z) & (sp_r < PLANTED_SPEED)
+            slip.append(float(np.sum(sp[planted] ** 2)))
+        prev, prev_r = cur, cur_r
+        n, p0 = env.d.geom_xmat[fl].reshape(3, 3)[:, 2], env.d.geom_xpos[fl]
+        h = (env.d.geom_xpos[soles] - p0) @ n - rad
+        h_r = (rd.geom_xpos[soles] - p0) @ n - rad
+        hover.append(float(np.sum(np.maximum(h, 0.0)[h_r < SOLE_ON_FLOOR] ** 2)))
         if done:
             fell = bool(info.get("terminated"))
             break
     return {"t": np.array(ts), "qpos": np.array(qs), "qvel": np.array(vs),
-            "joint_mse": np.array(jerr), "pelvis_err": np.array(perr), "fell": fell}  # fmt: skip
+            "joint_mse": np.array(jerr), "pelvis_err": np.array(perr),
+            "vel_mse": np.array(verr), "foot_mse": np.array(ferr), "slip": np.array(slip),
+            "hover": np.array(hover), "pelvis_rot": np.array(rerr), "fell": fell}  # fmt: skip
 
 
 def fine_replay(
@@ -139,11 +191,27 @@ def fine_replay(
             np.array([s[2] for s in log]))  # fmt: skip
 
 
-def window_cost(out: dict, n_steps: int, cfg: OptimConfig) -> float:
+def window_cost(
+    out: dict, n_steps: int, cfg: OptimConfig, acts: np.ndarray | None = None,
+    ctrl_dt: float = 1.0,
+) -> float:  # fmt: skip
+    """Tracking cost of one window rollout; acts (n_steps, n_act) for the smoothness term."""
     done = len(out["joint_mse"]) / n_steps
     if not len(out["joint_mse"]):
         return 1.0 + cfg.fall_weight
     track = np.mean(out["joint_mse"]) + cfg.pelvis_weight * np.mean(out["pelvis_err"] ** 2)
+    if cfg.vel_weight:
+        track += cfg.vel_weight * np.mean(out["vel_mse"])
+    if cfg.foot_weight:
+        track += cfg.foot_weight * np.mean(out["foot_mse"])
+    if cfg.slip_weight:
+        track += cfg.slip_weight * np.mean(out["slip"])
+    if cfg.pelvis_rot_weight:
+        track += cfg.pelvis_rot_weight * np.mean(out["pelvis_rot"])
+    if cfg.sole_weight:
+        track += cfg.sole_weight * np.mean(out["hover"])
+    if cfg.smooth_weight and acts is not None and len(acts) > 1:
+        track += cfg.smooth_weight * np.mean((np.diff(acts, axis=0) / ctrl_dt) ** 2)
     return float(track + cfg.fall_weight * (1.0 - done) ** 2)
 
 
@@ -167,7 +235,7 @@ def optimise_clip(
 
         def f(x: np.ndarray, t0=t0, q0=q0, v0=v0, n_steps=n_steps) -> float:
             acts = actions(x, env.n_act, cfg.knots, n_steps)
-            return window_cost(rollout(env, t0, q0, v0, acts), n_steps, cfg)
+            return window_cost(rollout(env, t0, q0, v0, acts), n_steps, cfg, acts, env.ctrl_dt)
 
         x0 = np.zeros(env.n_act * cfg.knots)
         f0 = f(x0)

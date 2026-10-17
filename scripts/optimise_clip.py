@@ -19,18 +19,20 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import mujoco
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from train_tracker import load_clip, make_env, parse_env  # noqa: E402
+from train_tracker import load_clip, parse_env  # noqa: E402
 
 from secondserve.paths import MEDIA_DIR  # noqa: E402
 from secondserve.plots import animate_stick  # noqa: E402
 from secondserve.results import git_state  # noqa: E402
+from secondserve.sim.clips import ground_reference  # noqa: E402
+from secondserve.sim.env import EnvConfig, TrackingEnv  # noqa: E402
 from secondserve.sim.hit import racket_at_contact  # noqa: E402
 from secondserve.sim.optim import OptimConfig, fine_replay, optimise_clip  # noqa: E402
 
@@ -38,19 +40,34 @@ CHAIN = ("pelvis", "thorax", "{s}_upper_arm", "{s}_forearm", "{s}_hand")
 
 
 def contact_states(env, clip, res: dict, knots: int) -> dict | None:
-    """Physics-step states (t, qpos, qvel) within 20 ms of contact, from replaying the window
-    that covers it, or None if the run did not get there. Checks the replay reproduces the
-    saved control-step states."""
+    """Physics-step states (t, qpos, qvel) within 20 ms of contact, from replaying the
+    windows whose committed part covers that span, or None if the run did not get there.
+    Each window is replayed only over its committed part (up to the next window's start):
+    past that is look-ahead, which the next window replaced. Picking the window that starts
+    before the span replayed look-ahead whenever a window boundary fell inside it, and the
+    check below rightly failed (2026-10-16). Checks the replay reproduces the saved
+    control-step states."""
     tc = clip.contact_frame / clip.ref.rate_hz
     t = res["t"]
-    if not len(t) or t[-1] < tc + 0.02:
+    lo, hi = tc - 0.02, tc + 0.02
+    if not len(t) or t[-1] < hi:
         return None
-    w = [w for w in res["windows"] if w["t0"] <= tc - 0.02][-1]
-    tf, qf, vf = fine_replay(env, w, knots, tc - 0.02, tc + 0.02)
-    k = int(np.argmin(np.abs(t - tc)))
-    j = int(np.argmin(np.abs(tf - t[k])))
-    if abs(tf[j] - t[k]) < 1e-6 and not np.allclose(qf[j], res["qpos"][k], atol=1e-8):
-        raise RuntimeError("fine replay does not reproduce the optimised rollout")
+    wins = res["windows"]
+    parts = []
+    for i, w in enumerate(wins):
+        end = wins[i + 1]["t0"] if i + 1 < len(wins) else t[-1]
+        a, b = max(lo, w["t0"]), min(hi, end)
+        if a > b:
+            continue
+        tf, qf, vf = fine_replay(env, w, knots, a, b)
+        if parts and len(tf) and abs(tf[0] - parts[-1][0][-1]) < 1e-9:  # shared boundary state
+            tf, qf, vf = tf[1:], qf[1:], vf[1:]
+        parts.append((tf, qf, vf))
+    tf, qf, vf = (np.concatenate([p[i] for p in parts]) for i in range(3))
+    for k in np.where((t >= lo) & (t <= hi))[0]:
+        j = int(np.argmin(np.abs(tf - t[k])))
+        if abs(tf[j] - t[k]) < 1e-6 and not np.allclose(qf[j], res["qpos"][k], atol=1e-8):
+            raise RuntimeError("fine replay does not reproduce the optimised rollout")
     return {"t": tf, "qpos": qf, "qvel": vf}
 
 
@@ -123,21 +140,41 @@ def main() -> None:
     p.add_argument("--pop", type=int, default=24)
     p.add_argument("--gens", type=int, default=300)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--vel-weight", type=float, default=0.0)
+    p.add_argument("--foot-weight", type=float, default=0.0)
+    p.add_argument("--smooth-weight", type=float, default=0.0)
+    p.add_argument("--slip-weight", type=float, default=0.0)
+    p.add_argument("--sole-weight", type=float, default=0.0)
+    p.add_argument("--pelvis-rot-weight", type=float, default=0.0)
+    p.add_argument("--pelvis-weight", type=float, default=10.0)
+    p.add_argument(
+        "--ground-ref",
+        action="store_true",
+        help="track the reference with planted soles on the floor (ground_reference)",
+    )
     p.add_argument("--tag", default="")
     p.add_argument("--gif", action="store_true")
     a = p.parse_args()
     commit, dirty = git_state()
     env_kw = parse_env(a.env)
     clip = load_clip(a.clip)
-    env = make_env(a.seed, a.clip, env_kw)
+    if a.ground_ref:  # tracking target only; the joint angles are the recording's
+        clip = replace(clip, ref=ground_reference(clip.sim, clip.ref))
+    env = TrackingEnv(clip.sim, clip.ref, clip.end_points, config=EnvConfig(**env_kw), seed=a.seed)
     assert env.helper_scale == 0.0
     T = clip.ref.duration
     t_start, t_end = a.start * T, min(a.end * T, T - env.ctrl_dt)
     cfg = OptimConfig(window_s=a.window, step_s=a.step, knots=a.knots, pop=a.pop, gens=a.gens,
-                      seed=a.seed)  # fmt: skip
+                      seed=a.seed, vel_weight=a.vel_weight, foot_weight=a.foot_weight,
+                      smooth_weight=a.smooth_weight, slip_weight=a.slip_weight,
+                      sole_weight=a.sole_weight, pelvis_weight=a.pelvis_weight,
+                      pelvis_rot_weight=a.pelvis_rot_weight)  # fmt: skip
     out = Path("runs/optim") / (a.clip.replace(":", "_") + (f"_{a.tag}" if a.tag else ""))
     out.mkdir(parents=True, exist_ok=True)
     res = optimise_clip(env, cfg, t_start, t_end, log=lambda s: print(s, flush=True))
+    # Save the rollout first, so a failure in the contact replay below cannot lose the run.
+    np.savez(out / "result.npz", t=res["t"], qpos=res["qpos"], qvel=res["qvel"],
+             joint_mse=res["joint_mse"], pelvis_err=res["pelvis_err"])  # fmt: skip
     fine = contact_states(env, clip, res, cfg.knots)
     summary = summarise(clip, env, res, t_start, t_end, fine)
     print(json.dumps(summary, indent=2))
@@ -146,7 +183,8 @@ def main() -> None:
              **({f"contact_{k}": v for k, v in fine.items()} if fine else {}))  # fmt: skip
     windows = [{k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in w.items()}
                for w in res["windows"]]  # fmt: skip
-    meta = {"clip": a.clip, "env": env_kw, "optim": asdict(cfg), "start": a.start, "end": a.end,
+    meta = {"clip": a.clip, "ground_ref": a.ground_ref, "env": env_kw, "optim": asdict(cfg),
+            "start": a.start, "end": a.end,
             "commit": commit, "dirty": dirty, "summary": summary,
             "windows": windows}  # fmt: skip
     (out / "meta.json").write_text(json.dumps(meta, indent=1, default=float))

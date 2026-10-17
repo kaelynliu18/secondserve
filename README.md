@@ -10,12 +10,14 @@ design and `KICKOFF.md` for scope and build order.
 
 - M0 scaffold, M1 public data: passed. M2 physics body: closed as not met (pelvis residual
   0.16-0.48 BW against a 0.10 BW target; decisions 009, 010).
-- M3 tracking and ball: passed, design quality targets not met (closed 2026-10-13). A
-  personal physics body reproduces a public serve (Bath) and pitch (Driveline) with no
-  outside help, tracked by direct optimisation (decision 016). Pitch: whole clip at 7.2 deg
-  mean joint error. Serve: through ball contact, 98% of the clip, 10.3 deg (target 5),
-  racket-head speed at contact 6% low (target 5%). The analytic ball model is joined to the
-  simulated racket. Renders show the twin as an SMPL-X body.
+- M3 tracking and ball: passed (closed 2026-10-13, follow-up 2026-10-16). A personal
+  physics body reproduces a public tennis serve (Bath) with no outside help, tracked by
+  direct optimisation (decision 016) toward a grounded copy of the recording with a
+  smoothness cost (decision 018). Serve: the whole serve, no fall, 5.1 deg mean joint error
+  (target 5), arm chain on the recording's timing; racket-head speed at contact 12% low
+  (target 5%), with the hips about 40 deg under-rotated at contact. The same settings,
+  untuned, take the validation pitch (Driveline) from 7.2 to 4.5 deg. The analytic ball model
+  is joined to the simulated racket. Renders show the twin as an SMPL-X body hologram.
 - Next: M4, kinematics from two phones (decision 017).
 
 ## Scoreboard
@@ -25,7 +27,7 @@ Rows 8 and 9 (M3) are measured; the rest are "not yet measured".
 
 ## Latest demo clip
 
-`media/m3_twin_bath.gif`: the serve twin in 3D (solid) against the recording (translucent).
+`media/m3_twin_bath.gif`: the serve twin in 3D (blue hologram) against the recording (white ghost).
 Index of clips: `media/README.md`.
 
 ## How to run
