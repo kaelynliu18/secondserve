@@ -79,6 +79,8 @@ def fit_multiview(
     damping: float = 1e-3,
     max_iter: int = 30,
     tol: float = 1e-9,
+    limit_px_per_rad: float = 0.0,
+    q_target: np.ndarray | None = None,
 ) -> FitResult:
     """Fit qpos frame by frame to 2D keypoints.
 
@@ -89,6 +91,11 @@ def fit_multiview(
     from that prediction (weak: about 0.03 px per degree). Frame 0 has no previous frame:
     q0 is only its starting point, held by a 1000x weaker prior, so a wrong q0 does not
     bias the fit.
+    limit_px_per_rad: soft joint limits; a limited hinge outside `model.jnt_range` costs
+    this many pixels per radian beyond the limit (0: off).
+    q_target: (T, nq) or None. When given, every frame starts from and is pulled toward
+    q_target[t] (full prior weight, frame 0 included) instead of the constant-velocity
+    prediction: the second pass of fit, smooth over time, refit (`fit_smooth_refit`).
     """
     C, T, K, _ = uv.shape
     d = mujoco.MjData(model)
@@ -100,9 +107,13 @@ def fit_multiview(
     )  # fmt: skip
     nv = model.nv
     jp = np.zeros((3, nv))
+    lim = [j for j in range(model.njnt) if model.jnt_type[j] == 3 and model.jnt_limited[j]]
+    lim_q = np.array([model.jnt_qposadr[j] for j in lim], int)
+    lim_d = np.array([model.jnt_dofadr[j] for j in lim], int)
+    lim_lo, lim_hi = model.jnt_range[lim].T if lim else (np.zeros(0), np.zeros(0))
 
     def residual(q: np.ndarray, t: int, q_prev: np.ndarray):
-        w = prior_px_per_rad if t > 0 else 1e-3 * prior_px_per_rad
+        w = prior_px_per_rad if (t > 0 or q_target is not None) else 1e-3 * prior_px_per_rad
         d.qpos[:] = q
         mujoco.mj_kinematics(model, d)
         mujoco.mj_comPos(model, d)
@@ -127,6 +138,12 @@ def fit_multiview(
         Jp = np.zeros((len(joint_dofs), nv))
         Jp[np.arange(len(joint_dofs)), joint_dofs] = w
         J = np.vstack([np.vstack(rows_J), Jp])
+        if limit_px_per_rad > 0 and len(lim):
+            over = np.minimum(q[lim_q] - lim_lo, 0.0) + np.maximum(q[lim_q] - lim_hi, 0.0)
+            Jl = np.zeros((len(lim), nv))
+            Jl[np.arange(len(lim)), lim_d] = limit_px_per_rad * (over != 0)
+            r = np.concatenate([r, limit_px_per_rad * over])
+            J = np.vstack([J, Jl])
         return r, J, len(rows_r)
 
     def solve(q_start: np.ndarray, t: int, q_prev: np.ndarray):
@@ -157,6 +174,8 @@ def fit_multiview(
     q_pred = q0.copy()
     vel = np.zeros(nv)
     for t in range(T):
+        if q_target is not None:
+            q_pred = q_target[t]
         q, r, n = solve(q_pred, t, q_pred)
         qpos[t] = q
         rms[t] = float(np.sqrt(np.mean(r[: 2 * n] ** 2))) if n else np.nan
@@ -201,3 +220,41 @@ def joint_rotation_error(model: mujoco.MjModel, qa: np.ndarray, qb: np.ndarray) 
             c = (np.trace(ra.T @ rb) - 1.0) / 2.0
             out[t, k] = np.arccos(np.clip(c, -1.0, 1.0))
     return out
+
+
+def smooth_qpos(
+    model: mujoco.MjModel, qpos: np.ndarray, rate_hz: float, cutoff_hz: float
+) -> np.ndarray:
+    """Zero-phase low-pass of a pose trajectory (T, nq): each frame's offset from frame 0
+    (tangent space, so ball and free joints are handled), filtered, then re-applied."""
+    from scipy.signal import butter, filtfilt
+
+    T, nv = len(qpos), model.nv
+    d = np.zeros((T, nv))
+    for t in range(T):
+        mujoco.mj_differentiatePos(model, d[t], 1.0, qpos[0], qpos[t])
+    b, a = butter(2, cutoff_hz / (rate_hz / 2))
+    d = filtfilt(b, a, d, axis=0)
+    out = np.zeros_like(qpos)
+    for t in range(T):
+        out[t] = qpos[0]
+        mujoco.mj_integratePos(model, out[t], d[t], 1.0)
+    return out
+
+
+def fit_smooth_refit(
+    model: mujoco.MjModel, cams: list[Camera], kps: list[Keypoint], uv: np.ndarray,
+    valid: np.ndarray, q0: np.ndarray, rate_hz: float, cutoff_hz: float = 12.0,
+    passes: int = 2, prior_px_per_rad: float = 20.0, limit_px_per_rad: float = 200.0,
+) -> FitResult:  # fmt: skip
+    """Frame-by-frame fit, then `passes` rounds of: smooth the joint trajectories over time
+    (`smooth_qpos`), refit every frame pulled toward the smoothed motion. Noise in one frame
+    is averaged with its neighbours instead of flipping a joint into a different pose that
+    projects almost the same."""
+    res = fit_multiview(model, cams, kps, uv, valid, q0, prior_px_per_rad=prior_px_per_rad,
+                        limit_px_per_rad=limit_px_per_rad)  # fmt: skip
+    for _ in range(passes):
+        target = smooth_qpos(model, res.qpos, rate_hz, cutoff_hz)
+        res = fit_multiview(model, cams, kps, uv, valid, q0, prior_px_per_rad=prior_px_per_rad,
+                            limit_px_per_rad=limit_px_per_rad, q_target=target)  # fmt: skip
+    return res

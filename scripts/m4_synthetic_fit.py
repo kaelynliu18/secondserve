@@ -39,6 +39,7 @@ from secondserve.kinematics.cameras import look_at  # noqa: E402
 from secondserve.kinematics.multiview import (  # noqa: E402
     Keypoint,
     fit_multiview,
+    fit_smooth_refit,
     joint_angle_error,
     joint_rotation_error,
     keypoint_positions,
@@ -102,6 +103,9 @@ def main() -> None:
     p.add_argument("--px", type=float, default=0.0, help="2D keypoint noise, pixels")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--prior", type=float, default=2.0, help="px of error per rad of change")
+    p.add_argument("--limits", type=float, default=0.0, help="soft joint-limit weight, px/rad")
+    p.add_argument("--refit", type=int, default=0, help="smooth-and-refit passes (0: off)")
+    p.add_argument("--refit-hz", type=float, default=12.0)
     p.add_argument(
         "--smooth-hz",
         type=float,
@@ -132,7 +136,12 @@ def main() -> None:
     dq = np.zeros(m.nv)
     dq[6:] = np.radians(5.0) * rng.choice([-1.0, 1.0], m.nv - 6)
     mujoco.mj_integratePos(m, q0, dq, 1.0)
-    res = fit_multiview(m, cams, kps, uv, vis, q0, prior_px_per_rad=a.prior)
+    if a.refit:
+        res = fit_smooth_refit(m, cams, kps, uv, vis, q0, FPS, a.refit_hz, a.refit, a.prior,
+                               a.limits)  # fmt: skip
+    else:
+        res = fit_multiview(m, cams, kps, uv, vis, q0, prior_px_per_rad=a.prior,
+                            limit_px_per_rad=a.limits)  # fmt: skip
     # Joint error as the angle between fitted and true joint rotations (child relative to
     # parent): a three-hinge joint can reach one rotation with different angle triples.
     err = np.degrees(joint_rotation_error(m, res.qpos, q_true))  # (T, B)
