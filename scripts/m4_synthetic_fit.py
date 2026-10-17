@@ -9,7 +9,9 @@ two 1080p phones, front and side, 6 m away (the layout of `camera_study.py`), an
 fitted back from the 2D points alone (`kinematics.multiview`). Known cameras and body
 proportions; frame 0 starts 5 degrees off on every joint and 5 cm off at the pelvis.
 
-M4 acceptance (KICKOFF.md): synthetic joint error under 1 degree. Also reported with 2D
+M4 acceptance (KICKOFF.md): synthetic joint error under 1 degree. Reported per joint and with
+the trunk as one unit: how the bend divides between the lumbar and thoracic joints cannot
+be seen from outside the body, by any camera. Also reported with 2D
 noise (`--px`), for information. Writes media/m4_synthetic_fit.png.
 
 Usage:
@@ -79,11 +81,33 @@ def detector_keypoints(clip) -> list[Keypoint]:
     return kps
 
 
+def trunk_error(model, qa: np.ndarray, qb: np.ndarray) -> np.ndarray:
+    """(T,) angle (rad) between the two poses' thorax orientations relative to the pelvis."""
+    da, db = mujoco.MjData(model), mujoco.MjData(model)
+    p, th = model.body("pelvis").id, model.body("thorax").id
+    out = []
+    for a, b in zip(qa, qb, strict=True):
+        da.qpos[:], db.qpos[:] = a, b
+        mujoco.mj_kinematics(model, da)
+        mujoco.mj_kinematics(model, db)
+        ra = da.xmat[p].reshape(3, 3).T @ da.xmat[th].reshape(3, 3)
+        rb = db.xmat[p].reshape(3, 3).T @ db.xmat[th].reshape(3, 3)
+        out.append(np.arccos(np.clip((np.trace(ra.T @ rb) - 1.0) / 2.0, -1.0, 1.0)))
+    return np.array(out)
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--clip", default="bath:39")
     p.add_argument("--px", type=float, default=0.0, help="2D keypoint noise, pixels")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--prior", type=float, default=2.0, help="px of error per rad of change")
+    p.add_argument(
+        "--smooth-hz",
+        type=float,
+        default=0.0,
+        help="low-pass the 2D keypoints over time before fitting (0: off)",
+    )
     a = p.parse_args()
     clip = load_clip(a.clip)
     m = clip.sim
@@ -98,18 +122,30 @@ def main() -> None:
     rng = np.random.default_rng(a.seed)
     if a.px > 0:
         uv = uv + rng.normal(0.0, a.px, uv.shape)
+    if a.smooth_hz > 0:  # zero-phase Butterworth along time, per camera and keypoint
+        from scipy.signal import butter, filtfilt
+
+        b, aa = butter(2, a.smooth_hz / (FPS / 2))
+        uv = filtfilt(b, aa, uv, axis=1)
     q0 = q_true[0].copy()
     q0[:3] += 0.05
     dq = np.zeros(m.nv)
     dq[6:] = np.radians(5.0) * rng.choice([-1.0, 1.0], m.nv - 6)
     mujoco.mj_integratePos(m, q0, dq, 1.0)
-    res = fit_multiview(m, cams, kps, uv, vis, q0)
+    res = fit_multiview(m, cams, kps, uv, vis, q0, prior_px_per_rad=a.prior)
     # Joint error as the angle between fitted and true joint rotations (child relative to
     # parent): a three-hinge joint can reach one rotation with different angle triples.
     err = np.degrees(joint_rotation_error(m, res.qpos, q_true))  # (T, B)
     bodies = [m.body(b).name for b in range(1, m.nbody) if m.body_parentid[b] != 0]
     by_group = {b: float(np.sqrt(np.mean(err[:, k] ** 2))) for k, b in enumerate(bodies)}
     raw = np.degrees(np.abs(joint_angle_error(m, res.qpos, q_true)))
+    # How the bend between pelvis and chest divides between the lumbar and thoracic joints
+    # is invisible from outside the body; the trunk as one unit (pelvis to thorax) is not.
+    split = [k for k, b in enumerate(bodies) if b in ("lumbar", "thorax")]
+    seen = [k for k in range(len(bodies)) if k not in split]
+    trunk = np.degrees(trunk_error(m, res.qpos, q_true))
+    by_group["trunk (one unit)"] = float(np.sqrt(np.mean(trunk**2)))
+    rms_seen = float(np.sqrt(np.mean(np.concatenate([err[:, seen].ravel(), trunk]) ** 2)))
     mean_abs = float(np.mean(err))
     rms = float(np.sqrt(np.mean(err**2)))
     pel = 100 * float(np.sqrt(np.mean(np.sum((res.qpos[:, :3] - q_true[:, :3]) ** 2, axis=1))))
@@ -121,7 +157,11 @@ def main() -> None:
           f"RMS {np.nanmean(res.reproj_rms):.2f} px")  # fmt: skip
     for g, v in sorted(by_group.items(), key=lambda x: -x[1]):
         print(f"  {g:14s} {v:6.3f} deg RMS")
-    print(f"M4 synthetic bar (under 1 deg): {'PASS' if rms < 1.0 else 'FAIL'} on RMS")
+    print(f"all joints with the trunk as one unit: RMS {rms_seen:.3f} deg")
+    print(
+        f"M4 synthetic bar (under 1 deg): every joint {'PASS' if rms < 1.0 else 'FAIL'} "
+        f"({rms:.2f}); trunk as one unit {'PASS' if rms_seen < 1.0 else 'FAIL'} ({rms_seen:.2f})"
+    )
 
     fig, ax = plt.subplots(1, 2, figsize=(12, 4.2))
     gs = sorted(by_group, key=lambda g: -by_group[g])
@@ -129,7 +169,11 @@ def main() -> None:
     ax[0].axvline(1.0, color="#A8461F", ls="--", lw=1)
     ax[0].set_xlabel("joint rotation error, RMS (deg), by child segment")
     ax[0].set_title(f"Per joint, two phones, noise {a.px:g} px")
-    ax[1].plot(t, np.sqrt(np.mean(err**2, axis=1)), color="#2F5A8A", lw=1)
+    ax[1].plot(t, np.sqrt(np.mean(np.column_stack([err[:, seen], trunk]) ** 2, axis=1)),
+               color="#2F5A8A", lw=1.2, label="all joints, trunk as one unit")  # fmt: skip
+    ax[1].plot(t, np.sqrt(np.mean(err[:, split] ** 2, axis=1)), color="#888", lw=1, ls="-.",
+               label="lumbar/thoracic split (unobservable)")  # fmt: skip
+    ax[1].legend(fontsize=8, loc="upper left")
     ax[1].axvline(clip.contact_frame / clip.ref.rate_hz, color="#888", ls=":", lw=1)
     ax[1].axhline(1.0, color="#A8461F", ls="--", lw=1)
     ax[1].set_xlabel("time (s); dotted: ball contact")
