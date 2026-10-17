@@ -70,7 +70,9 @@ def metrics(run: Path) -> dict:
     pel = [m.body(b).name for b in range(1, m.nbody) if m.body(b).name != "racket"].index("pelvis")
     g = np.linalg.norm(js - jr, axis=-1).mean()
     rr = np.linalg.norm((js - js[:, pel : pel + 1]) - (jr - jr[:, pel : pel + 1]), axis=-1).mean()
-    pa = np.mean([np.linalg.norm(procrustes(a, b) - b, axis=-1).mean() for a, b in zip(js, jr)])
+    pa = np.mean(
+        [np.linalg.norm(procrustes(a, b) - b, axis=-1).mean() for a, b in zip(js, jr, strict=True)]
+    )
     s30, r30 = at_30fps(t, js), at_30fps(t, jr)
     vel = np.linalg.norm(np.diff(s30, axis=0) - np.diff(r30, axis=0), axis=-1).mean()
     acc = np.linalg.norm(np.diff(s30, 2, axis=0) - np.diff(r30, 2, axis=0), axis=-1).mean()

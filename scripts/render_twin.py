@@ -94,8 +94,9 @@ def stick_points(
              if m.body_parentid[b] in bodies]  # fmt: skip
     for k, (b, _) in enumerate(ends):
         links.append((bodies.index(m.body(b).id), len(bodies) + k))
-    hot = [i for i, (a, b) in enumerate(links) if "racket" in (m.body(bodies[a]).name if a < len(bodies) else "",
-                                                               m.body(bodies[b]).name if b < len(bodies) else "racket_end")]  # fmt: skip
+
+    racket_body = [i for i, b in enumerate(bodies) if m.body(b).name == "racket"]
+    hot = [i for i, (a, b) in enumerate(links) if a in racket_body or b in racket_body]
     return np.array(pts), links, hot
 
 

@@ -102,9 +102,8 @@ def main() -> None:
         print(f"{n:12s} {np.median(mag):9.1f}  {np.percentile(mag, 90):8.1f}  "
               f"({e[ok, 0].mean():+6.1f}, {e[ok, 1].mean():+6.1f})")  # fmt: skip
     allabs = np.concatenate(allabs)
-    print(
-        f"all: median {np.median(allabs):.1f} px, 90th percentile {np.percentile(allabs, 90):.1f} px"
-    )
+    med, p90 = np.median(allabs), np.percentile(allabs, 90)
+    print(f"all: median {med:.1f} px, 90th percentile {p90:.1f} px")
     if shown is not None:
         img, uv, truth = shown
         out = img.copy()
