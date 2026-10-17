@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
-from secondserve.athlete.mjcf import BodySegment, build_segments, to_mjcf
+from secondserve.athlete.mjcf import BodySegment, build_segments, make_anatomical, to_mjcf
 from secondserve.athlete.segments import (
     DRIVELINE_MARKER_SEGMENT,
     SegmentPoses,
@@ -36,7 +36,7 @@ class FittedBody:
 
 def fit_driveline_body(
     markers: np.ndarray, names: list[str], rate_hz: float, mass_kg: float,
-    cutoff_hz: float, method: str = "ik", name: str = "body",
+    cutoff_hz: float, method: str = "ik", name: str = "body", anatomical: bool = False,
 ) -> FittedBody:  # fmt: skip
     """Low-pass markers, build segment poses and the body, then fit joint angles.
 
@@ -48,6 +48,8 @@ def fit_driveline_body(
     mk = lowpass(markers, rate_hz, cutoff_hz)
     poses = driveline_segments(mk, names, rate_hz)
     segs = build_segments(poses, mass_kg)
+    if anatomical:
+        make_anatomical(segs)
     sites = virtual_markers(mk, names, DRIVELINE_MARKER_SEGMENT, poses)
     model = mujoco.MjModel.from_xml_string(to_mjcf(segs, name, sites=sites))
     qpos = poses_to_qpos(model, poses)
@@ -70,9 +72,10 @@ def bath_defaults(markers: np.ndarray) -> tuple[float, float]:
 
 def fit_bath_body(
     markers: np.ndarray, rate_hz: float, mass_kg: float, cutoff_hz: float,
-    method: str = "ik", name: str = "bath",
+    method: str = "ik", name: str = "bath", anatomical: bool = False,
 ) -> tuple[FittedBody, BathBodyKinematics]:  # noqa: F821  # fmt: skip
-    """Bath serve: functional joint centres, 16-segment body plus welded racket, joint angles."""
+    """Bath serve: functional joint centres, 16-segment body plus welded racket, joint angles.
+    anatomical: limb joints with anatomical axes (`mjcf.ANATOMICAL_AXES`, decision 019)."""
     from secondserve.athlete.bath_body import (
         MARKER_NAMES,
         MARKER_SEGMENT,
@@ -85,6 +88,15 @@ def fit_bath_body(
     mk = lowpass(markers, rate_hz, cutoff_hz)
     kin = bath_kinematics(mk, rate_hz)
     segs = build_segments(kin.poses, mass_kg)
+    if anatomical:
+        make_anatomical(segs)
+        # Each flexion hinge along its measured functional axis, in the child's frame: the
+        # segment frames square their y axis against their own long axis, which left the
+        # knee hinge 8-11 degrees off the knee's real axis.
+        child = {s.joint: s for s in segs}
+        for joint, axis_world in kin.hinge_axes.items():
+            s = child[joint]
+            s.axis_vecs = {"y": kin.poses.rot[s.name][kin.ref_frame].T @ axis_world}
     racket, quat = racket_segment(kin)
     racket.quat = quat
     poses = kin.poses

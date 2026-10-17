@@ -1,8 +1,10 @@
 """M4 synthetic test: recover a known serve's joint angles from two virtual phones.
 
 Ground truth: the Bath serve's fitted joint angles (the M3 kinematic reference), resampled
-to 240 fps. Keypoints a 2D pose detector gives (shoulders, elbows, wrists, hand tips, hips,
-knees, ankles, heels, toes, neck, head top) plus the racket butt and head are projected into
+to 240 fps. Keypoints a whole-body 2D detector gives (shoulders, elbows, wrists, hand tips,
+thumb and little-finger bases, hips, knees, ankles, heels, both sides of the toes, neck,
+head top, nose, ears) plus three racket points (butt, head, a tape mark on the side of the
+frame, as the design plans for racket pose) are projected into
 two 1080p phones, front and side, 6 m away (the layout of `camera_study.py`), and the body is
 fitted back from the 2D points alone (`kinematics.multiview`). Known cameras and body
 proportions; frame 0 starts 5 degrees off on every joint and 5 cm off at the pelvis.
@@ -54,14 +56,26 @@ def detector_keypoints(clip) -> list[Keypoint]:
                   ("hip", "thigh"), ("knee", "shank"), ("ankle", "foot"))  # fmt: skip
         kps += [Keypoint(f"{s}_{j}", f"{s}_{b}") for j, b in joints]
         body, local = clip.end_points[f"{s}_hand"]
+        local = np.asarray(local)
         kps.append(Keypoint(f"{s}_hand_tip", body, tuple(local)))
-        for part in ("heel", "toe"):  # midpoint of the inner and outer sole points
-            g = [m.geom(f"{s}_foot_{part}_{side}").id for side in ("in", "out")]
-            kps.append(Keypoint(f"{s}_{part}", f"{s}_foot", tuple(m.geom_pos[g].mean(axis=0))))
+        # Thumb and little-finger bases: either side of the palm, 60% of the way to the tip.
+        for name, dy in (("thumb", 0.035), ("pinky", -0.035)):
+            kps.append(Keypoint(f"{s}_{name}", body, tuple(0.6 * local + [0.0, dy, 0.0])))
+        g = m.geom(f"{s}_foot_heel_in").id, m.geom(f"{s}_foot_heel_out").id
+        kps.append(Keypoint(f"{s}_heel", f"{s}_foot", tuple(m.geom_pos[list(g)].mean(axis=0))))
+        for side in ("in", "out"):  # big-toe and little-toe side of the forefoot
+            kps.append(Keypoint(f"{s}_toe_{side}", f"{s}_foot",
+                                tuple(m.geom_pos[m.geom(f"{s}_foot_toe_{side}").id])))  # fmt: skip
     body, local = clip.end_points["head"]
-    kps.append(Keypoint("head_top", body, tuple(local)))
-    kps += [Keypoint("racket_butt", "racket"),
-            Keypoint("racket_head", clip.racket_head[0], tuple(clip.racket_head[1]))]  # fmt: skip
+    local = np.asarray(local)
+    kps += [Keypoint("head_top", body, tuple(local)),
+            Keypoint("nose", body, tuple(0.5 * local + [0.10, 0.0, 0.0])),
+            Keypoint("r_ear", body, tuple(0.5 * local + [0.0, -0.08, 0.0])),
+            Keypoint("l_ear", body, tuple(0.5 * local + [0.0, 0.08, 0.0]))]  # fmt: skip
+    rb, rl = clip.racket_head
+    rl = np.asarray(rl)
+    kps += [Keypoint("racket_butt", "racket"), Keypoint("racket_head", rb, tuple(rl)),
+            Keypoint("racket_side_tape", rb, tuple(rl + [0.0, 0.12, 0.0]))]  # fmt: skip
     return kps
 
 

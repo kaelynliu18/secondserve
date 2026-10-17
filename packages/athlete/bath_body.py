@@ -20,7 +20,7 @@ the lumbar segment has a single marker.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -88,6 +88,10 @@ class BathBodyKinematics:
     head_point: np.ndarray
     joint_rms: dict[str, float]
     racket_shape_dev: np.ndarray  # (T,) max change in racket inter-marker distance, metres
+    # Functional hinge axes (unit, world frame at frame `ref_frame`), joint -> axis; used
+    # as the anatomical body's hinge directions (decision 019).
+    hinge_axes: dict[str, np.ndarray] = field(default_factory=dict)
+    ref_frame: int = 0
 
     def racket_contact_ok(self, contact_frame: int, tol: float = RACKET_CONTACT_TOL) -> bool:
         """True if the racket markers stay rigid within `tol` over +-2 frames of contact."""
@@ -223,7 +227,9 @@ def bath_kinematics(markers: np.ndarray, rate_hz: float = bath.RATE_HZ) -> BathB
         [np.linalg.norm(rk[:, i] - rk[:, j], axis=1) for i, j in ((0, 1), (0, 2), (1, 2))], 1
     )
     shape_dev = np.abs(shape - np.median(shape, axis=0)).max(axis=1)
-    return BathBodyKinematics(poses, racket_rot, butt, head_point, rms, shape_dev)
+    hinge_axes = {"r_knee": knee_r, "l_knee": knee_l, "r_elbow": elbow_r, "l_elbow": elbow_l,
+                  "r_wrist": wrist_r}  # fmt: skip
+    return BathBodyKinematics(poses, racket_rot, butt, head_point, rms, shape_dev, hinge_axes, k)
 
 
 def racket_segment(kin: BathBodyKinematics) -> tuple[BodySegment, np.ndarray]:

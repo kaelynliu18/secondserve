@@ -156,3 +156,21 @@ def test_de_leva_values_match_table_4() -> None:
     total = sum(2 * D[k].mass_frac for k in limbs) + D["head"].mass_frac
     total += sum(D[v].mass_frac for v in TRUNK_PARTS.values())
     assert np.isclose(total, 1.0)
+
+
+def test_anatomical_limbs_have_the_expected_axes() -> None:
+    """Decision 019: elbow flexion + pronation, wrist flexion + deviation, knee flexion only;
+    everything else unchanged; a functional axis vector replaces the named axis."""
+    from secondserve.athlete.mjcf import ANATOMICAL_AXES, make_anatomical
+
+    segs = make_anatomical(_toy_segments())
+    knee = next(s for s in segs if s.joint == "r_knee")
+    knee.axis_vecs = {"y": np.array([0.0, 0.8, 0.6])}
+    m = mujoco.MjModel.from_xml_string(to_mjcf(segs, "toy"))
+    hinges = {m.joint(j).name for j in range(m.njnt) if m.jnt_type[j] == 3}
+    for joint, axes in ANATOMICAL_AXES.items():
+        assert {h for h in hinges if h.startswith(f"{joint}_")} == {
+            f"{joint}_{a.lower()}" for a in axes
+        }
+    assert {"r_ankle_x", "r_ankle_y", "r_ankle_z", "r_hip_x", "lumbar_z"} <= hinges
+    assert np.allclose(m.joint("r_knee_y").axis, [0.0, 0.8, 0.6])

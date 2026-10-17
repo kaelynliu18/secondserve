@@ -158,12 +158,17 @@ def _apply_floors(ceilings: dict[str, float], mass_kg: float) -> dict[str, float
 
 
 def bath_clip(
-    trial_id: int, sole: str = "spheres", condim: int = 3, sole_calib: str = "extremes"
+    trial_id: int,
+    sole: str = "spheres",
+    condim: int = 3,
+    sole_calib: str = "extremes",
+    anatomical: bool = False,
 ) -> Clip:
-    """A Bath serve as a tracking clip (right-handed player; racket on the right hand)."""
+    """A Bath serve as a tracking clip (right-handed player; racket on the right hand).
+    anatomical: anatomical limb joints (decision 019)."""
     s = bath.load_trial(trial_id)
     _, mass = bath_defaults(s.markers)
-    body, _ = fit_bath_body(s.markers, s.rate_hz, mass, TRACK_CUTOFF_HZ)
+    body, _ = fit_bath_body(s.markers, s.rate_hz, mass, TRACK_CUTOFF_HZ, anatomical=anatomical)
     ankle = [body.model.joint(f"{side}_ankle_{a}").qposadr[0] for side in "rl" for a in "xyz"]
     body.qpos[:, ankle] = lowpass(body.qpos[:, ankle], s.rate_hz, BATH_ANKLE_CUTOFF_HZ)
     ref = Reference.from_qpos(body.model, body.qpos, s.rate_hz)
@@ -204,7 +209,11 @@ def mound_slope(markers: np.ndarray, throws: str, foot_plant_frame: int) -> floa
 
 
 def driveline_clip(
-    session_pitch: str, sole: str = "spheres", condim: int = 3, sole_calib: str = "extremes"
+    session_pitch: str,
+    sole: str = "spheres",
+    condim: int = 3,
+    sole_calib: str = "extremes",
+    anatomical: bool = False,
 ) -> Clip:
     """A Driveline pitch as a tracking clip. The ball is the throwing hand's end point
     (decision 003); `contact_frame` is ball release (Driveline's BR event)."""
@@ -213,7 +222,7 @@ def driveline_clip(
     p = driveline.load_pitch(row)
     ev = driveline.load_events().loc[session_pitch]
     body = fit_driveline_body(p.markers, driveline.MARKERS, p.rate_hz, p.mass_kg,
-                              TRACK_CUTOFF_HZ, "ik", session_pitch)  # fmt: skip
+                              TRACK_CUTOFF_HZ, "ik", session_pitch, anatomical)  # fmt: skip
     ref = Reference.from_qpos(body.model, body.qpos, p.rate_hz)
     ceilings = _apply_floors(torque_ceilings_from_reference(body.model, ref), p.mass_kg)
     fp = int(round(ev.fp_100_time * p.rate_hz))

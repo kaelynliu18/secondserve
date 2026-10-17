@@ -16,7 +16,7 @@ import numpy as np
 from scipy.signal import butter, filtfilt
 from scipy.spatial.transform import Rotation
 
-from secondserve.athlete.mjcf import BALL_JOINTS, EULER_ORDER
+from secondserve.athlete.mjcf import BALL_JOINTS
 from secondserve.athlete.segments import TREE, SegmentPoses
 
 G = 9.81
@@ -66,10 +66,18 @@ def poses_to_qpos(
             adr = model.joint(joint).qposadr[0]
             qpos[:, adr : adr + 4] = _continuous_quat(rel)
             continue
-        order = EULER_ORDER[joint]
+        # The model's hinges for this joint, in kinematic order. A reduced (anatomical) joint
+        # takes the closest decomposition: its own axes first, the missing ones last and
+        # dropped; inverse kinematics then refines the fit.
+        hinges = sorted(
+            (j for j in range(model.njnt) if model.joint(j).name.startswith(f"{joint}_")),
+            key=lambda j: model.jnt_qposadr[j],
+        )
+        axes = "".join(model.joint(j).name[-1].upper() for j in hinges)
+        order = axes + "".join(a for a in "XYZ" if a not in axes)
         angles = np.unwrap(Rotation.from_matrix(rel).as_euler(order), axis=0)
-        for k, axis in enumerate(order.lower()):
-            qpos[:, model.joint(f"{joint}_{axis}").qposadr[0]] = angles[:, k]
+        for k, j in enumerate(hinges):
+            qpos[:, model.jnt_qposadr[j]] = angles[:, k]
     return qpos
 
 

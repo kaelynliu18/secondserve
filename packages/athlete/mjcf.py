@@ -33,6 +33,18 @@ EULER_ORDER: dict[str, str] = {
 # fingers (up to about 30 degrees over a Bath serve, decision 013).
 BALL_JOINTS = {"r_shoulder", "l_shoulder", "grip"}
 
+# Anatomical limb joints (decision 019), as in gait and upper-limb models (OpenSim, SKEL):
+# elbow = flexion then forearm pronation about the forearm's long axis, wrist = flexion and
+# radial-ulnar deviation, knee = flexion. The three-hinge limbs let an elbow or knee bend
+# sideways, which two cameras cannot tell from a twisted upper arm or thigh: per limb, 9
+# axes against the 7 numbers the views give (two joint positions and the hand's or foot's
+# orientation). With these, an arm has 3 + 2 + 2 = 7 axes and a leg 3 + 1 + 3 = 7 (the ankle
+# keeps three: heel and toe points show the foot's whole orientation).
+ANATOMICAL_AXES: dict[str, str] = {
+    "r_elbow": "YZ", "l_elbow": "YZ", "r_wrist": "YX", "l_wrist": "YX",
+    "r_knee": "Y", "l_knee": "Y",
+}  # fmt: skip
+
 _PARAMS_KEY = {"upper_arm": "upper_arm", "forearm": "forearm", "hand": "hand", "thigh": "thigh"}
 _PARAMS_KEY.update({"shank": "shank", "foot": "foot", "head": "head"})
 
@@ -51,6 +63,10 @@ class BodySegment:
     inertia: np.ndarray  # (3,) principal moments about the CoM, along x, y, z
     provenance: dict[str, str] = field(default_factory=dict)
     quat: np.ndarray | None = None  # (4,) w x y z orientation in the parent; None = identity
+    axes: str | None = None  # hinge axes in order (e.g. "YZ"); None = EULER_ORDER[joint]
+    # axis letter -> (3,) unit direction in this segment's frame, for a hinge that does not
+    # point along the frame axis it is named after (a measured functional axis)
+    axis_vecs: dict[str, np.ndarray] | None = None
 
 
 def _median_local(rot: np.ndarray, vec: np.ndarray) -> np.ndarray:
@@ -90,6 +106,15 @@ def build_segments(poses: SegmentPoses, mass_kg: float) -> list[BodySegment]:
                          "inertia": "default, de Leva 1996 radii x fitted length"})
         )  # fmt: skip
     return out
+
+
+def make_anatomical(segments: list[BodySegment]) -> list[BodySegment]:
+    """Give the limb joints their anatomical axes (`ANATOMICAL_AXES`), in place; returns
+    the list."""
+    for s in segments:
+        if s.joint in ANATOMICAL_AXES:
+            s.axes = ANATOMICAL_AXES[s.joint]
+    return segments
 
 
 def _f(v) -> str:
@@ -140,8 +165,10 @@ def to_mjcf(
         elif s.joint in BALL_JOINTS:
             lines.append(f'{ind}  <joint name="{s.joint}" type="ball"/>')
         else:
-            for axis in EULER_ORDER[s.joint].lower():
+            for axis in (s.axes or EULER_ORDER[s.joint]).lower():
                 vec = {"x": "1 0 0", "y": "0 1 0", "z": "0 0 1"}[axis]
+                if s.axis_vecs and axis in s.axis_vecs:
+                    vec = _f(s.axis_vecs[axis] / np.linalg.norm(s.axis_vecs[axis]))
                 lines.append(f'{ind}  <joint name="{s.joint}_{axis}" type="hinge" axis="{vec}"/>')
         lines.append(
             f'{ind}  <inertial pos="{_f(s.com)}" mass="{s.mass:.6g}" '
