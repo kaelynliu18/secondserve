@@ -38,6 +38,7 @@ from train_tracker import load_clip  # noqa: E402
 from secondserve.kinematics.cameras import look_at  # noqa: E402
 from secondserve.kinematics.multiview import (  # noqa: E402
     Keypoint,
+    fit_batch,
     fit_multiview,
     fit_smooth_refit,
     joint_angle_error,
@@ -82,6 +83,18 @@ def detector_keypoints(clip) -> list[Keypoint]:
     return kps
 
 
+def joint_centres(model, q: np.ndarray) -> np.ndarray:
+    """(T, J, 3) human body origins (joint centres; racket excluded), pelvis first, metres."""
+    d = mujoco.MjData(model)
+    ids = [b for b in range(1, model.nbody) if model.body(b).name != "racket"]
+    out = np.zeros((len(q), len(ids), 3))
+    for t, qt in enumerate(q):
+        d.qpos[:] = qt
+        mujoco.mj_kinematics(model, d)
+        out[t] = d.xpos[ids]
+    return out
+
+
 def trunk_error(model, qa: np.ndarray, qb: np.ndarray) -> np.ndarray:
     """(T,) angle (rad) between the two poses' thorax orientations relative to the pelvis."""
     da, db = mujoco.MjData(model), mujoco.MjData(model)
@@ -105,6 +118,19 @@ def main() -> None:
     p.add_argument("--prior", type=float, default=2.0, help="px of error per rad of change")
     p.add_argument("--limits", type=float, default=0.0, help="soft joint-limit weight, px/rad")
     p.add_argument("--refit", type=int, default=0, help="smooth-and-refit passes (0: off)")
+    p.add_argument(
+        "--outliers",
+        type=float,
+        default=0.0,
+        help="share of keypoint views replaced by a wild detection 30-90 px off",
+    )
+    p.add_argument(
+        "--batch",
+        action="store_true",
+        help="then fit the whole serve at once (robust, smooth; fit_batch)",
+    )
+    p.add_argument("--smooth-px", type=float, default=50.0)
+    p.add_argument("--robust-px", type=float, default=10.0)
     p.add_argument("--refit-hz", type=float, default=12.0)
     p.add_argument(
         "--smooth-hz",
@@ -126,6 +152,11 @@ def main() -> None:
     rng = np.random.default_rng(a.seed)
     if a.px > 0:
         uv = uv + rng.normal(0.0, a.px, uv.shape)
+    if a.outliers > 0:
+        wild = rng.random(uv.shape[:3]) < a.outliers
+        ang = rng.uniform(0, 2 * np.pi, wild.sum())
+        rad = rng.uniform(30, 90, wild.sum())
+        uv[wild] += np.column_stack([rad * np.cos(ang), rad * np.sin(ang)])
     if a.smooth_hz > 0:  # zero-phase Butterworth along time, per camera and keypoint
         from scipy.signal import butter, filtfilt
 
@@ -141,7 +172,11 @@ def main() -> None:
                                a.limits)  # fmt: skip
     else:
         res = fit_multiview(m, cams, kps, uv, vis, q0, prior_px_per_rad=a.prior,
-                            limit_px_per_rad=a.limits)  # fmt: skip
+                            limit_px_per_rad=a.limits,
+                            robust_px=a.robust_px if a.batch else 0.0)  # fmt: skip
+    if a.batch:
+        res = fit_batch(m, cams, kps, uv, vis, res.qpos, smooth_px=a.smooth_px,
+                        robust_px=a.robust_px, limit_px_per_rad=a.limits or 200.0)  # fmt: skip
     # Joint error as the angle between fitted and true joint rotations (child relative to
     # parent): a three-hinge joint can reach one rotation with different angle triples.
     err = np.degrees(joint_rotation_error(m, res.qpos, q_true))  # (T, B)
@@ -167,6 +202,13 @@ def main() -> None:
     for g, v in sorted(by_group.items(), key=lambda x: -x[1]):
         print(f"  {g:14s} {v:6.3f} deg RMS")
     print(f"all joints with the trunk as one unit: RMS {rms_seen:.3f} deg")
+    js, jt = joint_centres(m, res.qpos), joint_centres(m, q_true)
+    pel = 0
+    mpjpe = (
+        1000
+        * np.linalg.norm((js - js[:, pel : pel + 1]) - (jt - jt[:, pel : pel + 1]), axis=-1).mean()
+    )
+    print(f"MPJPE (root-relative joint centres): {mpjpe:.1f} mm")
     print(
         f"M4 synthetic bar (under 1 deg): every joint {'PASS' if rms < 1.0 else 'FAIL'} "
         f"({rms:.2f}); trunk as one unit {'PASS' if rms_seen < 1.0 else 'FAIL'} ({rms_seen:.2f})"

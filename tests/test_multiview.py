@@ -82,3 +82,31 @@ def test_a_point_seen_by_one_camera_still_counts() -> None:
     vis[1, 1] = False
     res = fit_multiview(m, cams, kps, uv, vis, q_true[0])
     assert np.isfinite(res.qpos).all() and res.reproj_rms[1] < 0.5
+
+
+def test_batch_fit_beats_per_frame_on_noisy_views_with_wild_detections() -> None:
+    """Toy motion, two views, 3 px noise and 5% wild detections (40 px): the robust batch fit
+    lands joint centres closer to the truth than the plain per-frame fit, and on clean views
+    it stays exact."""
+    from secondserve.kinematics.multiview import fit_batch
+
+    m = _kin_model()
+    q_true = _smooth_motion(m, T=40)
+    kps = _toy_keypoints(m)
+    cams = _two_phones()
+    uv, vis = project_all(cams, keypoint_positions(m, q_true, kps))
+    rng = np.random.default_rng(1)
+    noisy = uv + rng.normal(0, 3.0, uv.shape)
+    wild = rng.random(uv.shape[:3]) < 0.05
+    noisy[wild] += 40.0
+    X_true = keypoint_positions(m, q_true, kps)
+
+    def err(q):
+        return np.linalg.norm(keypoint_positions(m, q, kps) - X_true, axis=-1).mean()
+
+    plain = fit_multiview(m, cams, kps, noisy, vis, q_true[0])
+    robust = fit_multiview(m, cams, kps, noisy, vis, q_true[0], robust_px=10.0)
+    batch = fit_batch(m, cams, kps, noisy, vis, robust.qpos, smooth_px=50.0)
+    assert err(batch.qpos) < 0.7 * err(plain.qpos)
+    clean = fit_batch(m, cams, kps, uv, vis, q_true.copy(), smooth_px=50.0)
+    assert err(clean.qpos) < 1e-3  # under a millimetre from the truth

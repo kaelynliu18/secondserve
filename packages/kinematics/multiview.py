@@ -81,6 +81,7 @@ def fit_multiview(
     tol: float = 1e-9,
     limit_px_per_rad: float = 0.0,
     q_target: np.ndarray | None = None,
+    robust_px: float = 0.0,
 ) -> FitResult:
     """Fit qpos frame by frame to 2D keypoints.
 
@@ -96,6 +97,8 @@ def fit_multiview(
     q_target: (T, nq) or None. When given, every frame starts from and is pulled toward
     q_target[t] (full prior weight, frame 0 included) instead of the constant-velocity
     prediction: the second pass of fit, smooth over time, refit (`fit_smooth_refit`).
+    robust_px: Cauchy loss scale per keypoint view, pixels (0: plain least squares). A wild
+    detection then pulls with a weight that fades, instead of flipping a joint.
     """
     C, T, K, _ = uv.shape
     d = mujoco.MjData(model)
@@ -132,6 +135,11 @@ def fit_multiview(
                 dp = (cam.f / z) * np.array([[1.0, 0.0, -x / z], [0.0, 1.0, -y / z]])
                 rows_r.append(p - uv[c, t, k])
                 rows_J.append(dp @ cam.R @ jac[k])
+        if robust_px > 0 and rows_r:  # IRLS: rows scaled by sqrt of the Cauchy weight
+            e2 = np.array([v @ v for v in rows_r])
+            w_k = np.sqrt(1.0 / (1.0 + e2 / robust_px**2))
+            rows_r = [v * wk for v, wk in zip(rows_r, w_k, strict=True)]
+            rows_J = [m_ * wk for m_, wk in zip(rows_J, w_k, strict=True)]
         e = np.zeros(nv)
         mujoco.mj_differentiatePos(model, e, 1.0, q_prev, q)
         r = np.concatenate([np.concatenate(rows_r), w * e[joint_dofs]])
@@ -258,3 +266,137 @@ def fit_smooth_refit(
         res = fit_multiview(model, cams, kps, uv, valid, q0, prior_px_per_rad=prior_px_per_rad,
                             limit_px_per_rad=limit_px_per_rad, q_target=target)  # fmt: skip
     return res
+
+
+def _frame_rows(model, d, cams, ids, loc, uv_t, valid_t, q, jp):
+    """Reprojection residuals (2n,) pixels and their Jacobian (2n, nv) for one frame, plus
+    the keypoint-view each row pair belongs to, (n,) indices into a flattened (C, K)."""
+    d.qpos[:] = q
+    mujoco.mj_kinematics(model, d)
+    mujoco.mj_comPos(model, d)
+    K = len(ids)
+    R = d.xmat[ids].reshape(-1, 3, 3)
+    X = d.xpos[ids] + np.einsum("kij,kj->ki", R, loc)
+    jac = np.zeros((K, 3, model.nv))
+    for k in range(K):
+        mujoco.mj_jac(model, d, jp, None, X[k], ids[k])
+        jac[k] = jp
+    rs, Js, which = [], [], []
+    for c, cam in enumerate(cams):
+        xc = X @ cam.R.T + cam.t
+        for k in np.where(valid_t[c])[0]:
+            x, y, z = xc[k]
+            p = cam.f * np.array([x / z, y / z]) + np.array([cam.cx, cam.cy])
+            dp = (cam.f / z) * np.array([[1.0, 0.0, -x / z], [0.0, 1.0, -y / z]])
+            rs.append(p - uv_t[c, k])
+            Js.append(dp @ cam.R @ jac[k])
+            which.append(c * K + k)
+    if not rs:
+        return np.zeros(0), np.zeros((0, model.nv)), np.zeros(0, int)
+    return np.concatenate(rs), np.vstack(Js), np.array(which)
+
+
+def fit_batch(
+    model: mujoco.MjModel, cams: list[Camera], kps: list[Keypoint], uv: np.ndarray,
+    valid: np.ndarray, q_init: np.ndarray, smooth_px: float = 50.0, robust_px: float = 10.0,
+    limit_px_per_rad: float = 200.0, iters: int = 20, damping: float = 1e-2,
+) -> FitResult:  # fmt: skip
+    """Fit the whole motion at once (bundle-adjustment style), starting from q_init (T, nq).
+
+    Cost = robust reprojection error (Cauchy, scale `robust_px` pixels per keypoint view: a
+    wild detection's pull fades instead of growing) + `smooth_px` x each dof's acceleration
+    (second difference between frames, rad or m per frame^2) + soft joint limits. Sparse
+    Gauss-Newton with Levenberg damping on per-frame tangent steps; the cost is evaluated
+    exactly, so the linearised acceleration term only steers the steps. uv: (C, T, K, 2)
+    pixels, valid: (C, T, K)."""
+    from scipy import sparse
+    from scipy.sparse.linalg import spsolve
+
+    C, T, K, _ = uv.shape
+    nv = model.nv
+    d = mujoco.MjData(model)
+    ids = [model.body(k.body).id for k in kps]
+    loc = np.array([k.local for k in kps])
+    jp = np.zeros((3, nv))
+    lim = [j for j in range(model.njnt) if model.jnt_type[j] == 3 and model.jnt_limited[j]]
+    lim_q = np.array([model.jnt_qposadr[j] for j in lim], int)
+    lim_d = np.array([model.jnt_dofadr[j] for j in lim], int)
+    lim_lo, lim_hi = model.jnt_range[lim].T if lim else (np.zeros(0), np.zeros(0))
+    q = q_init.copy()
+
+    def accel(q):
+        v = np.zeros((T - 1, nv))
+        for t in range(T - 1):
+            mujoco.mj_differentiatePos(model, v[t], 1.0, q[t], q[t + 1])
+        return v[1:] - v[:-1]  # (T-2, nv), centred on frames 1..T-2
+
+    def cost_and_system(q, build: bool):
+        rows, cols, vals, rhs = [], [], [], []
+        total = 0.0
+        row = 0
+        for t in range(T):
+            r, J, which = _frame_rows(model, d, cams, ids, loc, uv[:, t], valid[:, t], q[t], jp)
+            if len(r):
+                e2 = r[0::2] ** 2 + r[1::2] ** 2
+                total += float(np.sum(robust_px**2 * np.log1p(e2 / robust_px**2)))
+                if build:
+                    w = np.repeat(np.sqrt(1.0 / (1.0 + e2 / robust_px**2)), 2)  # IRLS weights
+                    Jw, rw = J * w[:, None], r * w
+                    nz = np.nonzero(Jw)
+                    rows.append(row + nz[0])
+                    cols.append(t * nv + nz[1])
+                    vals.append(Jw[nz])
+                    rhs.append(rw)
+                    row += len(r)
+            if len(lim):
+                over = np.minimum(q[t, lim_q] - lim_lo, 0.0) + np.maximum(q[t, lim_q] - lim_hi, 0.0)
+                total += float(np.sum((limit_px_per_rad * over) ** 2))
+                if build:
+                    hit = np.nonzero(over)[0]
+                    rows.append(row + np.arange(len(hit)))
+                    cols.append(t * nv + lim_d[hit])
+                    vals.append(np.full(len(hit), limit_px_per_rad))
+                    rhs.append(limit_px_per_rad * over[hit])
+                    row += len(hit)
+        a = accel(q)
+        total += float(np.sum((smooth_px * a) ** 2))
+        if not build:
+            return total, None, None
+        for t in range(1, T - 1):
+            for i, coef in ((t - 1, 1.0), (t, -2.0), (t + 1, 1.0)):
+                rows.append(row + np.arange(nv))
+                cols.append(i * nv + np.arange(nv))
+                vals.append(np.full(nv, smooth_px * coef))
+            rhs.append(smooth_px * a[t - 1])
+            row += nv
+        A = sparse.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
+                              shape=(row, T * nv))  # fmt: skip
+        return total, A, np.concatenate(rhs)
+
+    cost, A, b = cost_and_system(q, True)
+    lam = damping
+    for _ in range(iters):
+        N = (A.T @ A).tocsc()
+        g = A.T @ b
+        diag = N.diagonal()
+        while True:
+            step = -spsolve(N + sparse.diags(lam * (diag + 1e-9)), g).reshape(T, nv)
+            q_new = q.copy()
+            for t in range(T):
+                mujoco.mj_integratePos(model, q_new[t], step[t], 1.0)
+            new_cost, _, _ = cost_and_system(q_new, False)
+            if new_cost < cost:
+                q, cost = q_new, new_cost
+                lam = max(lam / 3, 1e-6)
+                break
+            lam *= 4
+            if lam > 1e6:
+                break
+        if lam > 1e6 or np.abs(step).max() < 1e-7:
+            break
+        cost, A, b = cost_and_system(q, True)
+    rms = np.zeros(T)
+    for t in range(T):
+        r, _, _ = _frame_rows(model, d, cams, ids, loc, uv[:, t], valid[:, t], q[t], jp)
+        rms[t] = float(np.sqrt(np.mean(r**2))) if len(r) else np.nan
+    return FitResult(q, rms)
