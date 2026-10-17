@@ -1,0 +1,11 @@
+{
+  "row": 8,
+  "metric": "mean joint-angle error, no helper",
+  "dataset": "bath:108",
+  "value": 5.177155859624676,
+  "unit": "deg",
+  "commit": "ee4505a",
+  "dirty": false,
+  "date": "2026-10-16",
+  "notes": "direct optimisation (decision 016), no helper, run bath_108_test_heldout, code be0f2ac (grounded target, smooth_weight 0.0003, pelvis_weight 3); whole clip; by thirds 3.1, 5.0, 6.4 deg"
+}

@@ -1,0 +1,11 @@
+{
+  "row": 9,
+  "metric": "racket-head speed at contact, error",
+  "dataset": "bath:93",
+  "value": -9.362590171389595,
+  "unit": "%",
+  "commit": "ee4505a",
+  "dirty": false,
+  "date": "2026-10-16",
+  "notes": "direct optimisation (decision 016), no helper, run bath_93_test_heldout, code be0f2ac (grounded target, smooth_weight 0.0003, pelvis_weight 3); sim 28.8 vs ref 31.8 m/s; ball off the strings (analytic, e_A 0.4, not radar-checked) 35.3 vs 37.8 m/s"
+}
