@@ -144,7 +144,6 @@ def stick_frames(clip, q, ghost, racket, size, slow_start=210.0, slow_end=260.0)
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-
     from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
     P, links, hot = stick_points(clip, q, racket)
