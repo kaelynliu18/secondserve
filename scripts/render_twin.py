@@ -89,8 +89,16 @@ def stick_points(
         row = [d.xpos[b].copy() for b in bodies]
         row += [d.body(b).xpos + d.body(b).xmat.reshape(3, 3) @ np.asarray(loc) for b, loc in ends]
         pts.append(row)
+    # Trunk as a box (shoulder line, hip line and the two sides) instead of spokes from the
+    # spine, so shoulder and hip turn and tilt read at a glance; the spine stays inside it.
+    ix = {m.body(b).name: i for i, b in enumerate(bodies)}
+    box = {"l_upper_arm", "r_upper_arm", "l_thigh", "r_thigh"}
     links = [(bodies.index(m.body_parentid[b]), bodies.index(b)) for b in bodies
-             if m.body_parentid[b] in bodies]  # fmt: skip
+             if m.body_parentid[b] in bodies
+             and not (m.body(b).name in box and ix.keys() >= box)]  # fmt: skip
+    if ix.keys() >= box:
+        links += [(ix["l_upper_arm"], ix["r_upper_arm"]), (ix["l_thigh"], ix["r_thigh"]),
+                  (ix["l_upper_arm"], ix["l_thigh"]), (ix["r_upper_arm"], ix["r_thigh"])]  # fmt: skip
     for k, (b, _) in enumerate(ends):
         links.append((bodies.index(m.body(b).id), len(bodies) + k))
     return np.array(pts), links, []
@@ -128,15 +136,21 @@ def racket_shape(clip, q: np.ndarray, racket) -> list[list[np.ndarray]] | None:
     return out
 
 
-def stick_frames(clip, q, ghost, racket, size, slow_start=120.0, slow_end=170.0):
-    """Stick figures in 3D: the twin in blue, the recording in grey, racket in orange; the
-    view follows the pelvis and turns slowly so depth reads."""
+def stick_frames(clip, q, ghost, racket, size, slow_start=210.0, slow_end=260.0):
+    """Stick figures in 3D: the twin in blue, the recording in grey, racket in orange, the
+    trunk as a shaded shoulder-hip box; the view follows the pelvis and turns slowly from
+    behind the server toward their side, so depth and shoulder and hip turn read."""
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+
     P, links, hot = stick_points(clip, q, racket)
+    names = [clip.sim.body(b).name for b in range(1, clip.sim.nbody)]
+    corners = ("l_upper_arm", "r_upper_arm", "r_thigh", "l_thigh")
+    trunk = [names.index(n) for n in corners] if set(corners) <= set(names) else None
     G = None if ghost is None else stick_points(clip, ghost, racket)[0]
     RP = racket_shape(clip, q, racket)
     RG = None if ghost is None else racket_shape(clip, ghost, racket)
@@ -152,6 +166,9 @@ def stick_frames(clip, q, ghost, racket, size, slow_start=120.0, slow_end=170.0)
             for i, (a, b) in enumerate(links):
                 c = "#D9822B" if i in hot else col
                 ax.plot(*X[k, [a, b]].T, color=c, lw=lw, alpha=alpha, solid_capstyle="round")
+            if trunk is not None:  # shoulders and hips as one shaded plane
+                ax.add_collection3d(Poly3DCollection([X[k, trunk]], color=col, alpha=0.3 * alpha,
+                                                     linewidths=0))  # fmt: skip
             ax.scatter(*X[k].T, s=14, color=col, alpha=alpha, depthshade=False)
         for shape, alpha in ((RG, 0.45), (RP, 1.0)):
             if shape is not None:
