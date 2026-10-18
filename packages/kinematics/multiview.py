@@ -268,9 +268,11 @@ def fit_smooth_refit(
     return res
 
 
-def _frame_rows(model, d, cams, ids, loc, uv_t, valid_t, q, jp):
+def _frame_rows(model, d, cams, ids, loc, uv_t, valid_t, q, jp, out=None):
     """Reprojection residuals (2n,) pixels and their Jacobian (2n, nv) for one frame, plus
-    the keypoint-view each row pair belongs to, (n,) indices into a flattened (C, K)."""
+    the keypoint-view each row pair belongs to, (n,) indices into a flattened (C, K). If
+    `out` is a dict, the keypoints' world positions (K, 3) and Jacobians (K, 3, nv) go in it
+    as "X" and "jac"."""
     d.qpos[:] = q
     mujoco.mj_kinematics(model, d)
     mujoco.mj_comPos(model, d)
@@ -281,6 +283,8 @@ def _frame_rows(model, d, cams, ids, loc, uv_t, valid_t, q, jp):
     for k in range(K):
         mujoco.mj_jac(model, d, jp, None, X[k], ids[k])
         jac[k] = jp
+    if out is not None:
+        out["X"], out["jac"] = X, jac
     rs, Js, which = [], [], []
     for c, cam in enumerate(cams):
         xc = X @ cam.R.T + cam.t
@@ -300,8 +304,16 @@ def fit_batch(
     model: mujoco.MjModel, cams: list[Camera], kps: list[Keypoint], uv: np.ndarray,
     valid: np.ndarray, q_init: np.ndarray, smooth_px: float = 50.0, robust_px: float = 10.0,
     limit_px_per_rad: float = 200.0, iters: int = 20, damping: float = 1e-2,
+    floor: tuple[np.ndarray, np.ndarray] | None = None, floor_px_per_m: float = 0.0,
+    q_prior: np.ndarray | None = None, prior_px_per_rad: float = 0.0,
 ) -> FitResult:  # fmt: skip
     """Fit the whole motion at once (bundle-adjustment style), starting from q_init (T, nq).
+
+    Optional single-camera aids (off by default):
+    floor = (planted (T, K) bool, height (K,) m): a planted keypoint's height is pulled to its
+    height when standing (z = 0 is the floor), and no keypoint may go below the floor; weight
+    `floor_px_per_m` pixels of cost per metre. q_prior (T, nq): a weak pull of the joint angles
+    (not the root) toward a prior motion, `prior_px_per_rad` pixels per radian.
 
     Cost = robust reprojection error (Cauchy, scale `robust_px` pixels per keypoint view: a
     wild detection's pull fades instead of growing) + `smooth_px` x each dof's acceleration
@@ -335,7 +347,35 @@ def fit_batch(
         total = 0.0
         row = 0
         for t in range(T):
-            r, J, which = _frame_rows(model, d, cams, ids, loc, uv[:, t], valid[:, t], q[t], jp)
+            fr = {}
+            r, J, which = _frame_rows(model, d, cams, ids, loc, uv[:, t], valid[:, t], q[t], jp,
+                                      fr)  # fmt: skip
+            if floor is not None and floor_px_per_m > 0:
+                planted, h0 = floor
+                z = fr["X"][:, 2]
+                on = planted[t]
+                fr_r = np.where(on, z - h0, np.minimum(z, 0.0))  # planted: at h0; else not below
+                act = np.nonzero(on | (z < 0))[0]
+                total += float(np.sum((floor_px_per_m * fr_r[act]) ** 2))
+                if build and len(act):
+                    Jz = floor_px_per_m * fr["jac"][act, 2, :]
+                    nz = np.nonzero(Jz)
+                    rows.append(row + nz[0])
+                    cols.append(t * nv + nz[1])
+                    vals.append(Jz[nz])
+                    rhs.append(floor_px_per_m * fr_r[act])
+                    row += len(act)
+            if q_prior is not None and prior_px_per_rad > 0:
+                dv = np.zeros(nv)
+                mujoco.mj_differentiatePos(model, dv, 1.0, q_prior[t], q[t])
+                pr = prior_px_per_rad * dv[6:]
+                total += float(np.sum(pr**2))
+                if build:
+                    rows.append(row + np.arange(nv - 6))
+                    cols.append(t * nv + 6 + np.arange(nv - 6))
+                    vals.append(np.full(nv - 6, prior_px_per_rad))
+                    rhs.append(pr)
+                    row += nv - 6
             if len(r):
                 e2 = r[0::2] ** 2 + r[1::2] ** 2
                 total += float(np.sum(robust_px**2 * np.log1p(e2 / robust_px**2)))
