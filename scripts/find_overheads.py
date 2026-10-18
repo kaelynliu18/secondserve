@@ -55,7 +55,8 @@ def main() -> None:
     for ev in events:
         t, f, u, v, trunk = ev[len(ev) // 2]
         print(
-            f"  {ev[0][0]:7.2f}-{ev[-1][0]:7.2f} s  player height in image about {2.6 * trunk:.0f} px"
+            f"  {ev[0][0]:7.2f}-{ev[-1][0]:7.2f} s  "
+            f"player height in image about {2.6 * trunk:.0f} px"
         )
         s = int(3 * trunk)
         y0, x0 = max(0, int(v) - s), max(0, int(u) - s)

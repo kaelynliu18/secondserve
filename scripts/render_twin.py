@@ -97,8 +97,8 @@ def stick_points(
              if m.body_parentid[b] in bodies
              and not (m.body(b).name in box and ix.keys() >= box)]  # fmt: skip
     if ix.keys() >= box:
-        links += [(ix["l_upper_arm"], ix["r_upper_arm"]), (ix["l_thigh"], ix["r_thigh"]),
-                  (ix["l_upper_arm"], ix["l_thigh"]), (ix["r_upper_arm"], ix["r_thigh"])]  # fmt: skip
+        ls_, rs_, lh_, rh_ = (ix[n] for n in ("l_upper_arm", "r_upper_arm", "l_thigh", "r_thigh"))
+        links += [(ls_, rs_), (lh_, rh_), (ls_, lh_), (rs_, rh_)]
     for k, (b, _) in enumerate(ends):
         links.append((bodies.index(m.body(b).id), len(bodies) + k))
     return np.array(pts), links, []
