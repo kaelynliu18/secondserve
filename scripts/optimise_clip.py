@@ -20,6 +20,7 @@ import argparse
 import json
 import sys
 from dataclasses import asdict, replace
+from functools import partial
 from pathlib import Path
 
 import mujoco
@@ -37,6 +38,15 @@ from secondserve.sim.hit import racket_at_contact  # noqa: E402
 from secondserve.sim.optim import OptimConfig, fine_replay, optimise_clip  # noqa: E402
 
 CHAIN = ("pelvis", "thorax", "{s}_upper_arm", "{s}_forearm", "{s}_hand")
+
+
+def build_env(clip_spec: str, ground_ref: bool, env_kw: dict, seed: int) -> TrackingEnv:
+    """The tracking environment for a clip spec; module-level so worker processes can
+    rebuild it (see OptimConfig.workers)."""
+    clip = load_clip(clip_spec)
+    if ground_ref:  # tracking target only; the joint angles are the recording's
+        clip = replace(clip, ref=ground_reference(clip.sim, clip.ref))
+    return TrackingEnv(clip.sim, clip.ref, clip.end_points, config=EnvConfig(**env_kw), seed=seed)
 
 
 def contact_states(env, clip, res: dict, knots: int) -> dict | None:
@@ -152,6 +162,7 @@ def main() -> None:
         action="store_true",
         help="track the reference with planted soles on the floor (ground_reference)",
     )
+    p.add_argument("--workers", type=int, default=1, help="parallel processes per generation")
     p.add_argument("--tag", default="")
     p.add_argument("--gif", action="store_true")
     a = p.parse_args()
@@ -168,10 +179,12 @@ def main() -> None:
                       seed=a.seed, vel_weight=a.vel_weight, foot_weight=a.foot_weight,
                       smooth_weight=a.smooth_weight, slip_weight=a.slip_weight,
                       sole_weight=a.sole_weight, pelvis_weight=a.pelvis_weight,
-                      pelvis_rot_weight=a.pelvis_rot_weight)  # fmt: skip
+                      pelvis_rot_weight=a.pelvis_rot_weight, workers=a.workers)  # fmt: skip
     out = Path("runs/optim") / (a.clip.replace(":", "_") + (f"_{a.tag}" if a.tag else ""))
     out.mkdir(parents=True, exist_ok=True)
-    res = optimise_clip(env, cfg, t_start, t_end, log=lambda s: print(s, flush=True))
+    make_env = partial(build_env, a.clip, a.ground_ref, env_kw, a.seed)
+    res = optimise_clip(env, cfg, t_start, t_end, log=lambda s: print(s, flush=True),
+                        make_env=make_env)  # fmt: skip
     # Save the rollout first, so a failure in the contact replay below cannot lose the run.
     np.savez(out / "result.npz", t=res["t"], qpos=res["qpos"], qvel=res["qvel"],
              joint_mse=res["joint_mse"], pelvis_err=res["pelvis_err"])  # fmt: skip

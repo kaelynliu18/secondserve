@@ -13,12 +13,18 @@ chattering targets). Windows overlap: each starts from the state
 the previous window's best solution reached after `step_s`, so the stitched rollout is one
 continuous simulation with no resets and no helper.
 
+The candidates of one CMA-ES generation are independent, so with `workers` > 1 they run in
+separate processes, each with its own copy of the environment (built by a picklable
+`make_env`). Every rollout starts from an explicit state, so results do not depend on which
+process ran it.
+
 All times in seconds, angles in radians, world frame (z up, metres).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 
 import mujoco
@@ -47,6 +53,7 @@ class OptimConfig:
     # without it the whole body could face the wrong way at no cost: the serve twin reached
     # contact with the hips 40 degrees under-rotated (2026-10-16).
     pelvis_rot_weight: float = 0.0
+    workers: int = 1  # processes evaluating a generation's candidates in parallel
 
 
 # The recording's foot counts as planted when its origin (the ankle) is below this height
@@ -59,10 +66,12 @@ SOLE_ON_FLOOR = 0.01
 def sep_cma_es(
     f: Callable[[np.ndarray], float], x0: np.ndarray, sigma0: float, pop: int, gens: int,
     rng: np.random.Generator, log: Callable[[int, float, float], None] | None = None,
+    f_batch: Callable[[np.ndarray], Sequence[float]] | None = None,
 ) -> tuple[np.ndarray, float, list[float]]:  # fmt: skip
     """Minimise f with separable (diagonal) CMA-ES (Ros and Hansen 2008). Returns the best
     point seen, its value and the per-generation best values. x0 is always evaluated, so the
-    result is never worse than the start."""
+    result is never worse than the start. f_batch: optional (pop, n) -> (pop,) evaluation of
+    a whole generation (for example in parallel); it must agree with f."""
     n = len(x0)
     mu = pop // 2
     w = np.log(mu + 0.5) - np.log(np.arange(1, mu + 1))
@@ -81,7 +90,7 @@ def sep_cma_es(
     for g in range(gens):
         z = rng.standard_normal((pop, n))
         xs = m + sigma * d * z
-        fs = np.array([f(x) for x in xs])
+        fs = np.array(f_batch(xs) if f_batch is not None else [f(x) for x in xs], dtype=float)
         order = np.argsort(fs)
         if fs[order[0]] < best_f:
             best_x, best_f = xs[order[0]].copy(), float(fs[order[0]])
@@ -215,13 +224,42 @@ def window_cost(
     return float(track + cfg.fall_weight * (1.0 - done) ** 2)
 
 
+_WORKER_ENV: TrackingEnv | None = None
+
+
+def _init_worker(make_env: Callable[[], TrackingEnv]) -> None:
+    global _WORKER_ENV
+    _WORKER_ENV = make_env()
+
+
+def _worker_cost(args: tuple) -> float:
+    x, t0, q0, v0, n_steps, cfg = args
+    env = _WORKER_ENV
+    acts = actions(x, env.n_act, cfg.knots, n_steps)
+    return window_cost(rollout(env, t0, q0, v0, acts), n_steps, cfg, acts, env.ctrl_dt)
+
+
 def optimise_clip(
     env: TrackingEnv, cfg: OptimConfig, t_start: float = 0.0, t_end: float | None = None,
-    log: Callable[[str], None] = print,
+    log: Callable[[str], None] = print, make_env: Callable[[], TrackingEnv] | None = None,
 ) -> dict:  # fmt: skip
     """Optimise the clip window by window from the recorded state at `t_start`. Returns the
     stitched rollout (t, qpos, qvel, joint_mse, pelvis_err), per-window solutions and costs,
-    and whether and when it fell."""
+    and whether and when it fell. With cfg.workers > 1, `make_env` (picklable, building an
+    environment identical to `env`) gives each worker process its own copy."""
+    if cfg.workers > 1:
+        if make_env is None:
+            raise ValueError("workers > 1 needs make_env")
+        with ProcessPoolExecutor(cfg.workers, initializer=_init_worker,
+                                 initargs=(make_env,)) as pool:  # fmt: skip
+            return _optimise(env, cfg, t_start, t_end, log, pool)
+    return _optimise(env, cfg, t_start, t_end, log, None)
+
+
+def _optimise(
+    env: TrackingEnv, cfg: OptimConfig, t_start: float, t_end: float | None,
+    log: Callable[[str], None], pool: ProcessPoolExecutor | None,
+) -> dict:  # fmt: skip
     t_end = env.ref.duration - env.ctrl_dt if t_end is None else t_end
     rng = np.random.default_rng(cfg.seed)
     q0, v0 = env._ref_state(t_start)
@@ -237,9 +275,16 @@ def optimise_clip(
             acts = actions(x, env.n_act, cfg.knots, n_steps)
             return window_cost(rollout(env, t0, q0, v0, acts), n_steps, cfg, acts, env.ctrl_dt)
 
+        batch = None
+        if pool is not None:
+
+            def batch(xs, t0=t0, q0=q0, v0=v0, n_steps=n_steps):
+                jobs = [(x, t0, q0, v0, n_steps, cfg) for x in xs]
+                return list(pool.map(_worker_cost, jobs))
+
         x0 = np.zeros(env.n_act * cfg.knots)
         f0 = f(x0)
-        x, fx, _ = sep_cma_es(f, x0, cfg.sigma0, cfg.pop, cfg.gens, rng)
+        x, fx, _ = sep_cma_es(f, x0, cfg.sigma0, cfg.pop, cfg.gens, rng, f_batch=batch)
         out = rollout(env, t0, q0, v0, actions(x, env.n_act, cfg.knots, n_steps))
         keep = {k: (v[:n_keep] if isinstance(v, np.ndarray) else v) for k, v in out.items()}
         parts.append(keep)
