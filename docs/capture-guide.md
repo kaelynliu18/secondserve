@@ -50,7 +50,8 @@ Serve as you normally would. Nothing about your technique should change for the 
 
 ## Sending the videos
 
-Send the original files, not through messaging apps (they compress the video). AirDrop or a
+Send the original files, not through messaging apps (they compress the video and can
+drop slow motion to normal speed; the software checks it got about 240 frames a second). AirDrop or a
 cable to the laptop is best. Put them in:
 
 ```

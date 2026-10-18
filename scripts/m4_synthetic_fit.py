@@ -35,7 +35,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 sys.path.insert(0, str(Path(__file__).parent))
 from train_tracker import load_clip  # noqa: E402
 
-from secondserve.capture.calibration import calibrate_from_body  # noqa: E402
+from secondserve.capture.calibration import calibrate_from_body, height_lengths  # noqa: E402
 from secondserve.kinematics.cameras import look_at  # noqa: E402
 from secondserve.kinematics.multiview import (  # noqa: E402
     Keypoint,
@@ -162,6 +162,12 @@ def main() -> None:
         "cameras, and start from a pose built from triangulated hips",
     )
     p.add_argument("--robust-px", type=float, default=10.0)
+    p.add_argument(
+        "--scale-from",
+        choices=("racket", "height"),
+        default="racket",
+        help="self-calib scale: true racket length, or limb shares of height",
+    )
     p.add_argument("--refit-hz", type=float, default=12.0)
     p.add_argument(
         "--smooth-hz",
@@ -206,6 +212,9 @@ def main() -> None:
                       n.endswith(("heel", "toe_in", "toe_out"))] for s_ in "lr")  # fmt: skip
         sizes = ((cams[0].width, cams[0].height), (cams[1].width, cams[1].height))
         known = (ix["racket_butt"], ix["racket_head"], float(np.median(true_len)))
+        if a.scale_from == "height":
+            height = float(np.sqrt(clip.mass_kg / 23.0))  # Bath default: BMI 23 at height
+            known = height_lengths(names, height)
         head_kps, stance = [ix["neck"], ix["head_top"]], slice(0, int(0.3 * FPS))
         cal = calibrate_from_body(uv, vis, (cams[0].f, cams[1].f), sizes, known, feet,
                                   head_kps, stance)  # fmt: skip
@@ -218,6 +227,7 @@ def main() -> None:
 
         h_est = f"{est[0].centre[2]:.2f}, {est[1].centre[2]:.2f}"
         h_true = f"{cams[0].centre[2]:.2f}, {cams[1].centre[2]:.2f}"
+        print(f"scale from {a.scale_from}: size error {(dist_est / dist_true - 1) * 100:+.1f}%")
         print(f"self-calibration: inliers {cal.inlier_share * 100:.0f}%; phone spacing "
               f"{dist_est:.3f} m vs {dist_true:.3f} m; angle between views {ang(est):.2f} vs "
               f"{ang(cams):.2f} deg; phone heights {h_est} m vs {h_true} m")  # fmt: skip

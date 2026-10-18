@@ -3,8 +3,8 @@
 The same body keypoints seen by both phones over many frames are the calibration pattern:
 1. relative pose of phone B to phone A from the essential matrix (OpenCV, RANSAC), given each
    phone's focal length (from its video metadata);
-2. scale from one known length (the racket, or the player's height): two-view geometry
-   recovers the layout only up to scale;
+2. scale from known lengths (the racket, or limb lengths from the player's height via
+   `height_lengths`): two-view geometry recovers the layout only up to scale;
 3. a world frame: z up is perpendicular to the line between the two feet while the player
    stands (both feet on the ground, so that line is level), with its roll about that line set
    by the direction from the feet to the head; origin at the feet; +y horizontal toward the
@@ -25,6 +25,27 @@ import cv2
 import numpy as np
 
 from secondserve.kinematics.cameras import Camera, triangulate
+
+# Segment length as a share of standing height, joint centre to joint centre (Winter,
+# Biomechanics and Motor Control of Human Movement, 4th ed., 2009, fig. 4.1). Population
+# averages: one person's limbs differ by a few percent, so the scale is the median over all
+# of them. A scale error makes the whole body and its speeds uniformly too big or small.
+WINTER_SHARE = {("shoulder", "elbow"): 0.186, ("elbow", "wrist"): 0.146,
+                ("hip", "knee"): 0.245, ("knee", "ankle"): 0.246}  # fmt: skip
+
+
+def height_lengths(names: list[str], height_m: float) -> list[tuple[int, int, float]]:
+    """(keypoint i, keypoint j, metres) for each limb segment, both sides, from the player's
+    standing height. names: keypoint names with "l_" / "r_" prefixes (e.g. "l_knee")."""
+    ix = {n: i for i, n in enumerate(names)}
+    out = []
+    for s in "lr":
+        for (a, b), share in WINTER_SHARE.items():
+            if f"{s}_{a}" in ix and f"{s}_{b}" in ix:
+                out.append((ix[f"{s}_{a}"], ix[f"{s}_{b}"], share * height_m))
+    if not out:
+        raise ValueError("no limb keypoints named like 'l_knee' to scale from")
+    return out
 
 
 @dataclass
@@ -58,14 +79,16 @@ def relative_pose(uv_a: np.ndarray, uv_b: np.ndarray, Ka: np.ndarray, Kb: np.nda
 
 def calibrate_from_body(
     uv: np.ndarray, valid: np.ndarray, f: tuple[float, float],
-    size: tuple[tuple[int, int], tuple[int, int]], known: tuple[int, int, float],
+    size: tuple[tuple[int, int], tuple[int, int]],
+    known: tuple[int, int, float] | list[tuple[int, int, float]],
     feet: tuple[list[int], list[int]], head: list[int], stance_frames: slice,
 ) -> TwoViewCalibration:  # fmt: skip
     """Calibrate two phones from keypoints.
 
     uv: (2, T, K, 2) pixels, camera 0 the front phone; valid: (2, T, K). f: focal lengths,
     pixels. size: (width, height) per phone. known: (keypoint i, keypoint j, metres) for a
-    distance that stays fixed (racket butt to head, or a body length). feet: two lists of
+    distance that stays fixed (racket butt to head, or a body length), or a list of them
+    (e.g. `height_lengths`), scale then the median over the list. feet: two lists of
     keypoint indices on the soles (heels, toes), left foot then right foot; head: keypoints
     at the top of the body (neck, head top);
     stance_frames: frames where the player stands still (the start of the serve)."""
@@ -76,9 +99,9 @@ def calibrate_from_body(
     camB = Camera(R, t, f[1], *Kb[:2, 2], *size[1])
     T, K = valid.shape[1:]
     X = np.stack([triangulate([camA, camB], uv[:, k], valid[:, k]) for k in range(T)])
-    i, j, length = known
-    d = np.linalg.norm(X[:, i] - X[:, j], axis=-1)
-    scale = length / np.nanmedian(d)
+    known = [known] if isinstance(known, tuple) else known
+    scale = float(np.median([length / np.nanmedian(np.linalg.norm(X[:, i] - X[:, j], axis=-1))
+                             for i, j, length in known]))  # fmt: skip
     X = X * scale
     # Up: perpendicular to the level line between each foot's lowest point (whatever part of
     # a foot touches the floor is at floor level; a raised toe is not), rolled toward the head.
