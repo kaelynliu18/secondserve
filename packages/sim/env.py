@@ -92,6 +92,12 @@ class EnvConfig:
     # The contact-free placeholder ignored body weight on the legs: the Bath serve's jump needs
     # 3.2 N m/kg at the back knee against a 2.0 ceiling (2026-10-12). Design 6.2.
     own_need_margin: float = 0.0
+    # Diagnostic only, not a strength model: multiply the ceilings of the dofs whose names
+    # contain any of `strength_test_keys` (all dofs when empty) by `strength_test_scale`,
+    # after `own_need_margin`. Stance stiffness is left as it was, so only strength changes.
+    # Used to ask whether the twin is strength-limited (2026-10-18).
+    strength_test_scale: float = 1.0
+    strength_test_keys: tuple[str, ...] = ()
     support_follows_recording: bool = False
     recorded_contact_tol: float = 0.03
     fail_focus: float = 0.0
@@ -166,6 +172,12 @@ class TrackingEnv:
         self._plant = self._plant_setup(names) if self.cfg.plant_gain_bw_per_m > 0 else None
         if self.cfg.own_need_margin > 0:
             self._raise_to_own_need()
+        if self.cfg.strength_test_scale != 1.0:
+            keys = self.cfg.strength_test_keys
+            pick = np.array([not keys or any(k in names[i] for k in keys) for i in self.act_dof])
+            scale = np.where(pick, self.cfg.strength_test_scale, 1.0)
+            self.m.actuator_gear[:, :3] *= scale[:, None]
+            self.ceiling = self.ceiling * scale
         self._damp0 = self.m.dof_damping[self._stiff] - self._c  # damping without the spring's
         self._leg = np.array([
             n[0] if n[:2] in ("r_", "l_") and any(k in n for k in self.cfg.stance_leg_keys)
