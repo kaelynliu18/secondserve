@@ -304,6 +304,18 @@ def test_own_need_raises_weak_motors_and_never_lowers() -> None:
     assert np.allclose(strong.ceiling, 1e6)
 
 
+def test_own_need_until_only_counts_the_need_up_to_that_time() -> None:
+    """A shorter window can only lower the raised ceilings, never below the base ones."""
+    cfg = dict(ground_support=True, own_need_margin=1.5)
+    whole = _env(ceiling=1.0, config=EnvConfig(**cfg))
+    early = _env(ceiling=1.0, config=EnvConfig(**cfg, own_need_until_s=0.05))
+    base = _env(ceiling=1.0, config=EnvConfig(ground_support=True))
+    assert (early.ceiling <= whole.ceiling + 1e-9).all()
+    assert (early.ceiling >= base.ceiling - 1e-9).all()
+    late = _env(ceiling=1.0, config=EnvConfig(**cfg, own_need_until_s=10.0))
+    assert np.allclose(late.ceiling, whole.ceiling)
+
+
 def test_foot_plant_presses_hovering_soles_down_with_leg_torques_only() -> None:
     """Known answer: the reference pose has the soles on the floor; lift the body 2 cm and
     the plant gives torque on the leg dofs only (none on the root, so no outside help), and

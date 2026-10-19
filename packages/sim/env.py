@@ -92,6 +92,11 @@ class EnvConfig:
     # The contact-free placeholder ignored body weight on the legs: the Bath serve's jump needs
     # 3.2 N m/kg at the back knee against a 2.0 ceiling (2026-10-12). Design 6.2.
     own_need_margin: float = 0.0
+    # Only the recording's need up to this time (seconds from the clip start) sets the
+    # ceilings; None uses the whole clip. On the one-camera serve the landing (worst seen by
+    # one camera) asked for 793 N m of root torque, set a 15 N m/kg hip ceiling, and the twin
+    # leaned on that strength from the setup on (2026-10-19).
+    own_need_until_s: float | None = None
     # Diagnostic only, not a strength model: multiply the ceilings of the dofs whose names
     # contain any of `strength_test_keys` (all dofs when empty) by `strength_test_scale`,
     # after `own_need_margin`. Stance stiffness is left as it was, so only strength changes.
@@ -343,7 +348,10 @@ class TrackingEnv:
                 self.d = saved
         m.dof_damping[:] = damping
         b, a = butter(2, min(10.0 / (self.ref.rate_hz / 2), 0.99))
-        need = np.abs(filtfilt(b, a, np.array(taus), axis=0)).max(axis=0)[self.act_dof]
+        need = np.abs(filtfilt(b, a, np.array(taus), axis=0))
+        if self.cfg.own_need_until_s is not None:
+            need = need[: int(self.cfg.own_need_until_s * self.ref.rate_hz) + 1]
+        need = need.max(axis=0)[self.act_dof]
         want = self.cfg.own_need_margin * need
         scale = np.maximum(1.0, want / self.ceiling)
         m.actuator_gear[:, :3] *= scale[:, None]
