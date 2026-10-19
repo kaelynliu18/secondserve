@@ -58,15 +58,17 @@ def load_clip(spec: str) -> Clip:
     dimension, and the sole calibration (`extremes` or `standing`, see `foot_contacts`), e.g.
     `bath:39:box:4` or `driveline:1031_2:spheres:3:standing` (defaults: spheres, 3, extremes).
     A trailing `:anat` builds the body with anatomical limb joints (decision 019), e.g.
-    `bath:39:anat`."""
+    `bath:39:anat`. A field `h1.626` scales a Bath body and motion to that standing height
+    in metres (a first personal body for a filmed player), e.g. `bath:39:anat:h1.626`."""
     kind, ident, *rest = spec.split(":")
     anatomical = "anat" in rest
-    rest = [r for r in rest if r != "anat"]
+    height = next((float(r[1:]) for r in rest if r.startswith("h") and r[1:2].isdigit()), None)
+    rest = [r for r in rest if r != "anat" and not (r.startswith("h") and r[1:2].isdigit())]
     sole = rest[0] if rest else "spheres"
     condim = int(rest[1]) if len(rest) > 1 else 3
     calib = rest[2] if len(rest) > 2 else "extremes"
     if kind == "bath":
-        return bath_clip(int(ident), sole, condim, calib, anatomical)
+        return bath_clip(int(ident), sole, condim, calib, anatomical, height)
     if kind == "driveline":
         return driveline_clip(ident, sole, condim, calib, anatomical)
     raise ValueError(f"unknown clip kind {kind!r}")

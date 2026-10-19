@@ -135,7 +135,8 @@ def trunk_error(model, qa: np.ndarray, qb: np.ndarray) -> np.ndarray:
     return np.array(out)
 
 
-def planted_feet(m, kps, uv, vis, window_s: float = 0.2, still_px: float = 10.0):
+def planted_feet(m, kps, uv, vis, window_s: float = 0.2, still_px: float = 10.0,
+                 fps: float = FPS):  # fmt: skip
     """(planted (T, K) bool, standing height (K,) m) from the images alone: a heel or toe
     point is planted when, smoothed over `window_s`, it moves less than `still_px` in every
     camera that sees it. Standing height: the sole sphere radius (the point is the sphere's
@@ -144,12 +145,12 @@ def planted_feet(m, kps, uv, vis, window_s: float = 0.2, still_px: float = 10.0)
 
     T, K = uv.shape[1], len(kps)
     feet = [k for k, kp in enumerate(kps) if kp.name.endswith(("heel", "toe_in", "toe_out"))]
-    w = max(3, int(window_s * FPS))
+    w = max(3, int(window_s * fps))
     planted = np.zeros((T, K), bool)
     for k in feet:
         ok = np.ones(T, bool)
         for c in range(uv.shape[0]):
-            sm = uniform_filter1d(uv[c, :, k], 31, axis=0)  # ~0.13 s: detection noise / 5
+            sm = uniform_filter1d(uv[c, :, k], max(3, int(0.13 * fps)) | 1, axis=0)  # ~0.13 s
             span = np.zeros(T)
             for t0 in range(T):
                 seg = sm[max(0, t0 - w // 2) : t0 + w // 2 + 1]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 
 import mujoco
@@ -163,10 +164,15 @@ def bath_clip(
     condim: int = 3,
     sole_calib: str = "extremes",
     anatomical: bool = False,
+    height_m: float | None = None,
 ) -> Clip:
     """A Bath serve as a tracking clip (right-handed player; racket on the right hand).
-    anatomical: anatomical limb joints (decision 019)."""
+    anatomical: anatomical limb joints (decision 019). height_m: scale the lab player's body
+    and motion uniformly to this standing height (a first personal body for a filmed player
+    of that height; mass follows from the same BMI default)."""
     s = bath.load_trial(trial_id)
+    if height_m is not None:
+        s = dataclasses.replace(s, markers=s.markers * (height_m / bath_defaults(s.markers)[0]))
     _, mass = bath_defaults(s.markers)
     body, _ = fit_bath_body(s.markers, s.rate_hz, mass, TRACK_CUTOFF_HZ, anatomical=anatomical)
     ankle = [body.model.joint(f"{side}_ankle_{a}").qposadr[0] for side in "rl" for a in "xyz"]
