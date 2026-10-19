@@ -109,6 +109,8 @@ def main() -> None:
     )
     p.add_argument("--tag", default="", help="suffix for the output file")
     p.add_argument("--no-racket", action="store_true", help="ignore the racket detector")
+    p.add_argument("--smooth-scale", type=float, default=1.0,
+                   help="multiply the whole-serve smoothness (real detections are noisier)")
     p.add_argument(
         "--twin-run",
         default=None,
@@ -207,7 +209,7 @@ def main() -> None:
     floor = planted_feet(m, kps, uv, vis, fps=fps)
     # smoothness acts on per-frame acceleration, which grows with the frame interval squared:
     # the same motion at 30 fps has 64x the per-frame acceleration of 240 fps
-    res = fit_batch(m, cams, kps, uv, vis, res.qpos, smooth_px=150.0 * (fps / 240) ** 2,
+    res = fit_batch(m, cams, kps, uv, vis, res.qpos, smooth_px=150.0 * (fps / 240) ** 2 * a.smooth_scale,
                     robust_px=5.0, limit_px_per_rad=200.0, floor=floor, floor_px_per_m=2000.0,
                     q_prior=q_prior, prior_px_per_rad=a.prior_weight,
                     prior_root_px_per_m=root_w)  # fmt: skip

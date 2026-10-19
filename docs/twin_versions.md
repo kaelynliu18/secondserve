@@ -20,3 +20,16 @@ how steady the twin is, and whether it finishes the serve. GIFs are in `media/ar
 | v1 | 3D serve smoothed before the twin (pelvis 4 Hz, orientation 6 Hz, joints 8 Hz; single-frame glitches removed): unsmoothed, the pelvis moved at up to 13.6 m/s | 12.2 px | 5.8 deg | 1.42 deg, 2.9 mm | 34.8 px | Yes | 14.7 / 16.7 m/s | `twin_kaelyn_serve2.gif`, `twin_overlay_v1.gif` |
 | v2 | 3D serve fitted with the serve prior 4 times weaker (5 instead of 20 px per rad): on 13 serves it matched the video 40% closer | 8.4 px | 7.9 deg | 2.11 deg, 2.8 mm | 33.5 px | No: fell at 94%, in the landing | 21.1 / 20.5 m/s | `twin_overlay_v2.gif` |
 | v3 | Racket tracked in the video (YOLOX-s box nearest the hand, a racket point in the 3D fit); twin commands penalised 3 times more for jerkiness (smoothness 1e-3) | 8.3 px | 5.7 deg | 1.86 deg, 3.0 mm | 23.5 px | Yes | 12.5 / 10.3 m/s at the estimated contact frame (peak near contact 23 m/s: the contact estimate is early) | `twin_overlay_v3.gif` |
+| v4a | v3 with the twin's commands penalised 3 times more again (3e-3) | 8.3 px | 6.2 deg | 1.93 deg, 2.8 mm | 27.8 px | Yes | (30 fps: not used to judge) | none |
+| v4b | v3 with the pelvis tied 3 times tighter to the 3D serve (weight 10) | 8.3 px | 7.2 deg | 1.92 deg, 2.7 mm | 29.7 px | Yes | (30 fps: not used to judge) | none |
+
+Finding after v4: the twin's wobble was already in its input. The weaker prior (v2 on) let the
+joint finder's frame-to-frame jitter into the 3D serve (input wobble 1.47-1.63 deg against
+0.72 with the strong prior, arms worst), and the twin copied it; smoothing the twin's
+commands (v4a) or tying its pelvis (v4b) could not remove it. The 3D fit's smoothness over
+time was set on synthetic detections; real detections are noisier. Smoothness 4x: video
+10.6 px, input wobble 0.99 deg; 16x: 10.7 px, 0.44 deg (below lab motion capture, 1.68).
+
+Racket speed at the contact frame is not used to judge versions: at about 30 fps the fastest
+moment falls between frames (the racket's and the wrist's highest points land on the same
+frame on serve 2), so it waits for higher-frame-rate footage.
