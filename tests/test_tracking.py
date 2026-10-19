@@ -13,6 +13,7 @@ from secondserve.sim.tracking import (
     foot_contacts,
     joint_angle_error,
     run_computed_torque,
+    torque_ceilings_from_reference,
 )
 from tests.test_body_model import _toy_segments
 
@@ -125,3 +126,21 @@ def test_standing_calibration_puts_a_still_foot_flat_on_the_floor() -> None:
     standing = standing_heights(foot_contacts(m, q, segs, rate_hz=rate))
     assert extremes.max() > 0.005
     assert np.allclose(standing, 0.0, atol=1e-6)
+
+
+def test_ceilings_until_frame_ignore_later_motion() -> None:
+    """Known answer: a violent swing after frame 60 sets the whole-clip ceilings but not
+    the ones counted up to frame 60, which match the calm first half alone."""
+    m = _kin_model()
+    q = _smooth_motion(m, T=120)
+    t = np.arange(120) / 120.0
+    j = next(j for j in range(m.njnt) if m.jnt_type[j] == mujoco.mjtJoint.mjJNT_HINGE)
+    q[60:, m.jnt_qposadr[j]] += 2.0 * np.sin(2 * np.pi * 6 * (t[60:] - t[60])) ** 2
+    ref = Reference.from_qpos(m, q, 120.0)
+    calm = Reference.from_qpos(m, q[:62], 120.0)
+    whole = torque_ceilings_from_reference(m, ref)
+    early = torque_ceilings_from_reference(m, ref, until_frame=55)
+    alone = torque_ceilings_from_reference(m, calm, until_frame=55)
+    name = dof_names(m)[m.jnt_dofadr[j]]
+    assert whole[name] > 2 * early[name]
+    assert all(np.isclose(early[k], alone[k], rtol=1e-6) for k in early)

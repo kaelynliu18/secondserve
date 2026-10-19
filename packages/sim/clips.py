@@ -168,13 +168,16 @@ def bath_clip(
     mass_kg: float | None = None,
     motion: tuple[np.ndarray, float, int] | None = None,
     name: str | None = None,
+    strength_after_contact_s: float | None = None,
 ) -> Clip:
     """A Bath serve as a tracking clip (right-handed player; racket on the right hand).
     anatomical: anatomical limb joints (decision 019). height_m: scale the lab player's body
     and motion uniformly to this standing height (a first personal body for a filmed player
     of that height; mass follows from the same BMI default unless `mass_kg` is given).
     motion: (qpos (T, nq) on this body, rate Hz, contact frame) replaces the lab serve as the
-    reference, so the clip tracks a filmed player's own serve on the scaled body."""
+    reference, so the clip tracks a filmed player's own serve on the scaled body.
+    strength_after_contact_s: only the reference up to this long after contact sets the
+    strength ceilings (None: the whole clip)."""
     s = bath.load_trial(trial_id)
     if height_m is not None:
         s = dataclasses.replace(s, markers=s.markers * (height_m / bath_defaults(s.markers)[0]))
@@ -188,7 +191,11 @@ def bath_clip(
     ankle = [body.model.joint(f"{side}_ankle_{a}").qposadr[0] for side in "rl" for a in "xyz"]
     body.qpos[:, ankle] = lowpass(body.qpos[:, ankle], rate_hz, BATH_ANKLE_CUTOFF_HZ)
     ref = Reference.from_qpos(body.model, body.qpos, rate_hz)
-    ceilings = _apply_floors(torque_ceilings_from_reference(body.model, ref), mass)
+    until = None
+    if strength_after_contact_s is not None:
+        until = contact_frame + round(strength_after_contact_s * rate_hz)
+    ceilings = _apply_floors(torque_ceilings_from_reference(body.model, ref, until_frame=until),
+                             mass)  # fmt: skip
     contacts = foot_contacts(
         body.model,
         body.qpos,
@@ -272,10 +279,16 @@ def smooth_motion(model: mujoco.MjModel, qpos: np.ndarray, rate_hz: float) -> np
     return out
 
 
-def real_clip(npz_path: str, mass_kg: float | None = None, rate_hz: float = 120.0) -> Clip:
+def real_clip(
+    npz_path: str,
+    mass_kg: float | None = None,
+    rate_hz: float = 120.0,
+    strength_after_contact_s: float | None = None,
+) -> Clip:
     """A filmed player's serve (the npz from scripts/fit_real_serve.py) as a tracking clip on
     their scaled body: single-frame glitches removed (3-frame median), resampled to a steady
-    `rate_hz`, then smoothed (smooth_motion)."""
+    `rate_hz`, then smoothed (smooth_motion). strength_after_contact_s: see bath_clip; the
+    one-camera landing is the worst-seen part and set a 15 N m/kg hip ceiling (2026-10-19)."""
     from pathlib import Path
 
     r = np.load(npz_path)
@@ -293,7 +306,8 @@ def real_clip(npz_path: str, mass_kg: float | None = None, rate_hz: float = 120.
     contact = int(np.argmin(np.abs(tn - float(r["tc_user"]))))
     return bath_clip(int(fields[1]), anatomical="anat" in fields, height_m=height,
                      mass_kg=mass_kg, motion=(qn, rate_hz, contact),
-                     name=f"real_{Path(npz_path).stem}")  # fmt: skip
+                     name=f"real_{Path(npz_path).stem}",
+                     strength_after_contact_s=strength_after_contact_s)  # fmt: skip
 
 
 def mound_slope(markers: np.ndarray, throws: str, foot_plant_frame: int) -> float:

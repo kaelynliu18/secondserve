@@ -75,15 +75,21 @@ def dof_names(model: mujoco.MjModel) -> list[str]:
 
 
 def torque_ceilings_from_reference(
-    model: mujoco.MjModel, ref: Reference, margin: float = 1.5, floor_nm: float = 5.0
+    model: mujoco.MjModel,
+    ref: Reference,
+    margin: float = 1.5,
+    floor_nm: float = 5.0,
+    until_frame: int | None = None,
 ) -> dict[str, float]:
     """M3 placeholder ceilings: `margin` x the peak |torque| inverse dynamics needs per dof
     on the reference (no contact model), at least `floor_nm`. Design 6.2: limits are raised
-    to cover peaks seen in the athlete's own serves. Not the what-if strength model."""
+    to cover peaks seen in the athlete's own serves. Not the what-if strength model.
+    until_frame: only reference frames up to this one count (None: all)."""
     data = mujoco.MjData(model)
     names = dof_names(model)
     peak = np.zeros(model.nv)
-    for q, v, a in zip(ref.qpos, ref.qvel, ref.qacc, strict=True):
+    n = len(ref.qpos) if until_frame is None else until_frame + 1
+    for q, v, a in zip(ref.qpos[:n], ref.qvel[:n], ref.qacc[:n], strict=True):
         data.qpos[:], data.qvel[:], data.qacc[:] = q, v, a
         mujoco.mj_inverse(model, data)
         peak = np.maximum(peak, np.abs(data.qfrc_inverse))
