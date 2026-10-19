@@ -33,3 +33,8 @@ time was set on synthetic detections; real detections are noisier. Smoothness 4x
 Racket speed at the contact frame is not used to judge versions: at about 30 fps the fastest
 moment falls between frames (the racket's and the wrist's highest points land on the same
 frame on serve 2), so it waits for higher-frame-rate footage.
+| v5 | 3D fit smoothness 16x (real detections are noisier than synthetic); twin as v3 | 6.4 px | 5.3 deg | 1.03 deg, 1.9 mm | 22.1 px | Through contact + 0.2 s; fell in the landing | (30 fps: not used to judge) | `twin_overlay_v5.gif` |
+
+Decision after v5 (2026-10-19): the working twin covers the serve through contact plus a short
+margin, because everything that affects the ball happens by contact; the landing (worst seen
+by one camera: the kick-back leg and the feet meeting the floor) is a known gap, fixed later.
