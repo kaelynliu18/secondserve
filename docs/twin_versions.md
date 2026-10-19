@@ -41,3 +41,19 @@ by one camera: the kick-back leg and the feet meeting the floor) is a known gap,
 | v6 | Physics-consistent 3D fit: the centre of mass may only accelerate as the feet allow (no support in the air, push not pull, at most 4 g, sideways within friction; acceleration over 40 ms). Sideways force the 3D needs: 4.22 to 1.57 body weights (95th percentile) | 5.5 px | 4.3 deg | 0.75 deg, 1.5 mm | setup 22.9, drive to contact 30.4, landing 39.0 px (v5: 17.9, 37.6, fell) | Yes, landing included | (30 fps: not used to judge) | `twin_overlay_v6.gif` |
 
 v6 needs realistic strength: lower-trunk ceiling 296 N m (about 5 N m/kg) against 773 (13.6 N m/kg) for v5, because the 3D no longer asks for impossible trunk motion. On held-out lab serves the physics term is neutral (one phone behind, MPJPE mean 28.6 to 27.7 mm).
+| v7 | Strength counted only up to 0.2 s after contact (`real:<npz>:m56.7:s0.2` plus `own_need_until_s`), for both the starting ceilings and the own-need raise. In v6 the landing (worst seen by one camera; 793 N m of twist from nowhere) set the right-hip ceiling at 852 N m, 14.9 N m/kg, and the twin leaned on it from the setup on | 5.5 px | 4.8 deg (thirds 2.3 / 4.3 / 6.6; v6 2.3 / 3.7 / 5.8) | 0.79 deg, 1.5 mm | 33.4 px (v6 31.4, same tool) | Yes, landing included | (30 fps: not used to judge) | none |
+
+v7 strength the twin uses (peak, N m/kg; 56.7 kg): right hip 14.9 to 3.0, right knee 4.2 to 3.0, left hip
+6.6 to 4.0, left ankle 2.6 to 2.0; trunk unchanged (lower trunk 5.2, upper-trunk turn 4.1). The
+hand's fastest moment now falls on the 3D serve's (v6: 0.11 s late). Reference points: lab twins
+on motion-capture serves (Bath 39 and 2, about 71 kg) use 2.2-3.9 at the hips and knees, 2.0-2.6
+at the ankles and 4.6-5.3 at the lower trunk; women's maximal drop jumps peak at hip 1.8,
+knee 2.0, ankle 1.6 (Deng et al. 2025, Front. Bioeng. Biotechnol., doi 10.3389/fbioe.2025.1653751,
+18 collegiate volleyball players). Still high: the front (left) knee, 7.3 N m/kg, set by the leg
+drive 0.33 s before contact (2.2 body weights through the feet with the knee about 33 cm off the
+force line). Knee bend lies mostly along the camera's line of sight from behind, so the depth of
+the 3D knee is the next thing to check.
+
+13-serve check of the v6 3D fit (same session, fit-time reprojection over all joints, median px
+per frame): 9.7, 10.0, 10.8, 10.8, 10.9, 16.5, 10.3, 11.8, 13.1, 10.1, 11.9, 12.6, 12.6. Twelve of 13
+within 9.7-13.1 px; serve 6 is the outlier.
