@@ -94,7 +94,7 @@ def main() -> None:
         "--prior-weight",
         type=float,
         default=5.0,
-        help="serve prior, px per rad (5: 13 real serves matched the video 40%% better than 20, with no loss of consistency)",
+        help="serve prior, px per rad (5 matched 13 real serves 40%% closer than 20)",
     )
     p.add_argument("--tag", default="", help="suffix for the output file")
     a = p.parse_args()
