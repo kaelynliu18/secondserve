@@ -306,6 +306,7 @@ def fit_batch(
     limit_px_per_rad: float = 200.0, iters: int = 20, damping: float = 1e-2,
     floor: tuple[np.ndarray, np.ndarray] | None = None, floor_px_per_m: float = 0.0,
     q_prior: np.ndarray | None = None, prior_px_per_rad: float = 0.0,
+    prior_root_px_per_m: float = 0.0,
 ) -> FitResult:  # fmt: skip
     """Fit the whole motion at once (bundle-adjustment style), starting from q_init (T, nq).
 
@@ -313,7 +314,9 @@ def fit_batch(
     floor = (planted (T, K) bool, height (K,) m): a planted keypoint's height is pulled to its
     height when standing (z = 0 is the floor), and no keypoint may go below the floor; weight
     `floor_px_per_m` pixels of cost per metre. q_prior (T, nq): a weak pull of the joint angles
-    (not the root) toward a prior motion, `prior_px_per_rad` pixels per radian.
+    (not the root) toward a prior motion, `prior_px_per_rad` pixels per radian; with
+    `prior_root_px_per_m` > 0 the root is pulled too (position in px per metre, orientation
+    at `prior_px_per_rad`), as when the prior is a physics twin's motion.
 
     Cost = robust reprojection error (Cauchy, scale `robust_px` pixels per keypoint view: a
     wild detection's pull fades instead of growing) + `smooth_px` x each dof's acceleration
@@ -368,14 +371,19 @@ def fit_batch(
             if q_prior is not None and prior_px_per_rad > 0:
                 dv = np.zeros(nv)
                 mujoco.mj_differentiatePos(model, dv, 1.0, q_prior[t], q[t])
-                pr = prior_px_per_rad * dv[6:]
+                wv = np.full(nv, prior_px_per_rad)
+                wv[:3] = prior_root_px_per_m
+                if prior_root_px_per_m <= 0:
+                    wv[:6] = 0.0
+                use = np.nonzero(wv)[0]
+                pr = wv[use] * dv[use]
                 total += float(np.sum(pr**2))
                 if build:
-                    rows.append(row + np.arange(nv - 6))
-                    cols.append(t * nv + 6 + np.arange(nv - 6))
-                    vals.append(np.full(nv - 6, prior_px_per_rad))
+                    rows.append(row + np.arange(len(use)))
+                    cols.append(t * nv + use)
+                    vals.append(wv[use])
                     rhs.append(pr)
-                    row += nv - 6
+                    row += len(use)
             if len(r):
                 e2 = r[0::2] ** 2 + r[1::2] ** 2
                 total += float(np.sum(robust_px**2 * np.log1p(e2 / robust_px**2)))

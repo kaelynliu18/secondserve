@@ -109,6 +109,14 @@ def main() -> None:
     )
     p.add_argument("--tag", default="", help="suffix for the output file")
     p.add_argument("--no-racket", action="store_true", help="ignore the racket detector")
+    p.add_argument(
+        "--twin-run",
+        default=None,
+        help="optimise_clip run dir of a twin built on this serve: its physically "
+        "possible motion becomes the start and the guide (root included)",
+    )
+    p.add_argument("--twin-weight", type=float, default=10.0, help="twin guide, px per rad")
+    p.add_argument("--twin-root", type=float, default=200.0, help="twin guide, px per m")
     a = p.parse_args()
     video = Path(a.video)
     court = json.loads(Path(a.court or video.with_suffix(".court.json")).read_text())
@@ -154,6 +162,13 @@ def main() -> None:
     # contact: the right wrist's highest point in the picture (right-handed server)
     wr = uv_all[:, names.index("r_wrist"), 1]
     tc_user = float(t[int(np.argmin(wr))])
+    # the racket's highest point in the picture, within 0.2 s of the wrist's, is closer to ball
+    # contact than the wrist's (the wrist peaks as the racket is still whipping up)
+    near = (np.abs(t - tc_user) < 0.2) & ~np.isnan(rk_all[:, 1])
+    if near.sum() >= 3:
+        k = np.where(near)[0][int(np.argmin(rk_all[near, 1]))]
+        print(f"contact: wrist peak {tc_user:.3f} s, racket peak {t[k]:.3f} s (used)")
+        tc_user = float(t[k])
     tc_bath = clip.contact_frame / clip.ref.rate_hz
     t_bath = t - tc_user + tc_bath
     q_prior = serve_prior(spec, [int(x) for x in a.prior_serves.split(",")], t_bath, m)
@@ -173,6 +188,19 @@ def main() -> None:
     print(f"player stands at x {feet_xy[0]:+.2f} m, y {feet_xy[1]:+.2f} m (court frame)")
     q_tgt = anchor_prior(q_prior, q_start)
 
+    root_w = 0.0
+    if a.twin_run:
+        # physics loop: the twin's motion (sampled at this serve's frames) replaces the lab
+        # serve as start and guide; the video still decides wherever it is reliable
+        from overlay_twin import interp_q
+
+        run = np.load(Path(a.twin_run) / "result.npz")
+        rel = np.clip(t - t[0], run["t"][0], run["t"][-1])
+        q_twin = interp_q(m, run["t"], run["qpos"], rel)
+        q_tgt, q_prior = q_twin, q_twin
+        root_w = a.twin_root
+        a.prior_weight = a.twin_weight
+        print(f"guided by the twin in {a.twin_run}")
     cams = [cam]
     res = fit_multiview(m, cams, kps, uv, vis, q_tgt[0], prior_px_per_rad=2.0,
                         limit_px_per_rad=200.0, robust_px=5.0, q_target=q_tgt)  # fmt: skip
@@ -181,7 +209,8 @@ def main() -> None:
     # the same motion at 30 fps has 64x the per-frame acceleration of 240 fps
     res = fit_batch(m, cams, kps, uv, vis, res.qpos, smooth_px=150.0 * (fps / 240) ** 2,
                     robust_px=5.0, limit_px_per_rad=200.0, floor=floor, floor_px_per_m=2000.0,
-                    q_prior=q_prior, prior_px_per_rad=a.prior_weight)  # fmt: skip
+                    q_prior=q_prior, prior_px_per_rad=a.prior_weight,
+                    prior_root_px_per_m=root_w)  # fmt: skip
     rms = float(np.nanmedian(res.reproj_rms))
     print(f"reprojection error: median {rms:.1f} px per frame (picture {w} px wide)")
 
