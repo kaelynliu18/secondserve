@@ -1,0 +1,20 @@
+# The player's twin, version by version
+
+One serve (SwingVision, 18 October practice, serve 2, ad side), one camera, about 30
+frames per second. Every version is judged on the same four measures (targets set before the
+iterations): the 3D serve's match to the video, how closely the twin follows that 3D serve,
+how steady the twin is, and whether it finishes the serve. GIFs are in `media/archive/`
+(local: the player's own footage).
+
+| Measure | Target |
+| --- | --- |
+| 3D serve vs video (median per frame) | under 10 px (about 1.5% of the player's height) |
+| Twin vs 3D serve, joint angles | at or under the lab twin, 5.1 deg |
+| Twin wobble above 6 Hz | at or under the lab twin: joints 1.0 deg, pelvis 1.2 mm |
+| Twin vs video (median per frame) | as close to the 3D serve's match as possible |
+| Completes the serve with no outside help | always |
+
+| Version | What changed | 3D vs video | Twin follows 3D | Wobble (joints, pelvis) | Twin vs video | Finished | Racket speed at contact (twin / 3D) | GIF |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| v0 | First run: 3D serve straight into the twin | 14.7 px | 12.0 deg | n/a | n/a | No: fell at 1.4 s of 2.8 s | n/a | none |
+| v1 | 3D serve smoothed before the twin (pelvis 4 Hz, orientation 6 Hz, joints 8 Hz; single-frame glitches removed): unsmoothed, the pelvis moved at up to 13.6 m/s | 12.2 px | 5.8 deg | 1.42 deg, 2.9 mm | 34.8 px | Yes | 14.7 / 16.7 m/s | `twin_kaelyn_serve2.gif`, `twin_overlay_v1.gif` |
