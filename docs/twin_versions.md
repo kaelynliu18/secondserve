@@ -68,3 +68,16 @@ uv run python scripts/optimise_clip.py --clip "real:<npz>:m<kg>:s0.2" --ground-r
   own_need_margin=1.2 action_scale=0.3 own_need_until_s=TC \
   --window 0.5 --step 0.2 --knots 7 --gens 300 --smooth-weight 1e-3 --pelvis-weight 3 --workers 8
 ```
+
+v6 on four more serves (same session, v6 settings, standard metrics):
+
+| Serve | 3D vs video | Twin follows 3D | Wobble (joints, pelvis) | Twin vs video | Finished | Sideways force the 3D needs (95th pct) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2 | 5.5 px | 4.3 deg | 0.75 deg, 1.5 mm | 31.4 px | Yes | 1.57 BW |
+| 1 | 4.9 px | 4.3 deg | 0.85 deg, 1.8 mm | 30.3 px | Yes | 2.47 BW |
+| 4 | 5.9 px | 3.9 deg | 0.85 deg, 1.7 mm | 38.9 px | Yes | 1.27 BW |
+| 7 | 7.2 px | 4.6 deg | 0.83 deg, 1.7 mm | 29.2 px | Yes | 3.25 BW |
+| 8 | 7.6 px | 4.5 deg | 0.96 deg, 1.7 mm | 31.2 px | Yes | 3.52 BW |
+
+All five finish and meet the joint and wobble targets; pelvis wobble (1.5-1.8 mm) misses 1.2 mm on
+all. Serves 7 and 8 still ask for over 3 body weights sideways: the physics term is weaker there.
