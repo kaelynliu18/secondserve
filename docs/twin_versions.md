@@ -57,3 +57,14 @@ the 3D knee is the next thing to check.
 13-serve check of the v6 3D fit (same session, fit-time reprojection over all joints, median px
 per frame): 9.7, 10.0, 10.8, 10.8, 10.9, 16.5, 10.3, 11.8, 13.1, 10.1, 11.9, 12.6, 12.6. Twelve of 13
 within 9.7-13.1 px; serve 6 is the outlier.
+
+Current twin recipe (v7), from a `fit_real_serve.py` npz; `TC` is the serve's contact time in
+the clip (seconds from its start) plus 0.2:
+
+```
+uv run python scripts/optimise_clip.py --clip "real:<npz>:m<kg>:s0.2" --ground-ref \
+  --env ground_support=true stance_kappa=16 root_bandwidth=12.566370614359172 \
+  ct_bandwidth=25.132741 ankle_armature=0.02 support_follows_recording=true \
+  own_need_margin=1.2 action_scale=0.3 own_need_until_s=TC \
+  --window 0.5 --step 0.2 --knots 7 --gens 300 --smooth-weight 1e-3 --pelvis-weight 3 --workers 8
+```
