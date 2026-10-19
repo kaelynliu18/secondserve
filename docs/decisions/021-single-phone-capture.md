@@ -7,8 +7,11 @@ two-phone pipeline stays as a validation tool.
 ## Context
 
 Two phones on tripods, a clap and a reset between blocks was too much setup: the user found it
-high friction for themselves, so it would be for customers. Most players already film with one
-phone, often with SwingVision behind the baseline. The cost of one view is depth: what moves
+high friction for themselves, so it would be for customers. The stronger reason (user,
+2026-10-19): many players already film with SwingVision from the middle of the back fence (over
+500,000 by the user's estimate, the user among them; the last official public figure found is
+10,000+ monthly users in 2022, so the number is to confirm). Building on footage players
+already record means no new setup, and their past sessions become input. The cost of one view is depth: what moves
 toward or away from the camera is not measured, only inferred.
 
 ## Pass bar (set before the test)
