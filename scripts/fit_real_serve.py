@@ -124,7 +124,10 @@ def main() -> None:
     )
     p.add_argument("--twin-weight", type=float, default=10.0, help="twin guide, px per rad")
     p.add_argument(
-        "--physics", type=float, default=0.0, help="ground-force feasibility, px per m/s^2 (0: off)"
+        "--physics",
+        type=float,
+        default=1.0,
+        help="ground-force feasibility, px per m/s^2 (0: off; 1: twin v6)",
     )
     p.add_argument("--twin-root", type=float, default=200.0, help="twin guide, px per m")
     a = p.parse_args()
