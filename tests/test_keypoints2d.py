@@ -24,3 +24,16 @@ def test_blank_frame_returns_named_points_of_the_right_shape() -> None:
 
     d = WholeBodyDetector()(np.zeros((480, 640, 3), np.uint8), ["l_wrist", "r_heel"])
     assert d.names == ["l_wrist", "r_heel"] and d.uv.shape == (2, 2) and d.score.shape == (2,)
+
+
+def test_racket_detector_runs_when_model_present():
+    """Smoke test: the racket detector loads and returns a list on a blank frame (no
+    racket in it). Skips when the model is not downloaded (data/ is local only)."""
+    import pytest
+
+    from secondserve.perception.racket import MODEL, RacketDetector
+
+    if not MODEL.exists():
+        pytest.skip("YOLOX-s not downloaded")
+    out = RacketDetector()(np.full((480, 640, 3), 120, np.uint8))
+    assert out == []

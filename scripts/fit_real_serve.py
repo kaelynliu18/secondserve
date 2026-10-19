@@ -45,6 +45,7 @@ from train_tracker import load_clip  # noqa: E402
 from secondserve.capture.video import iter_frames  # noqa: E402
 from secondserve.kinematics.cameras import Camera  # noqa: E402
 from secondserve.kinematics.multiview import (  # noqa: E402
+    Keypoint,
     fit_batch,
     fit_multiview,
     keypoint_positions,
@@ -58,8 +59,14 @@ MIN_SCORE = 1.0  # rtmlib keypoint confidence below this counts as not seen
 
 
 def track(video, t0, t1, top, bottom, shirt):
-    """(t (N,), uv (N, K, 2) picture pixels, score (N, K)) for the player on distinct frames."""
+    """(t (N,), uv (N, K, 2) picture pixels, score (N, K), racket (N, 2) box centre in
+    picture pixels or NaN) for the player on distinct frames; the racket is the detected box
+    nearest the right wrist, within one body height."""
+    from secondserve.perception.racket import RacketDetector
+
     det = WholeBodyDetector()
+    rdet = RacketDetector()
+    rk = []
     idx = [WHOLEBODY[n] for n in WHOLEBODY]
     ts, uvs, scs, prev = [], [], [], None
     for t, f in iter_frames(video, t0, t1):
@@ -78,7 +85,11 @@ def track(video, t0, t1, top, bottom, shirt):
         ts.append(t)
         uvs.append(kp[j][idx])
         scs.append(sc[j][idx])
-    return np.array(ts), np.array(uvs), np.array(scs)
+        wrist = kp[j][WHOLEBODY["r_wrist"]]
+        tall = np.ptp(kp[j][:23, 1])
+        near = [b for b in rdet(f) if np.linalg.norm(b.centre - wrist) < tall]
+        rk.append(near[0].centre if near else np.full(2, np.nan))
+    return np.array(ts), np.array(uvs), np.array(scs), np.array(rk)
 
 
 def main() -> None:
@@ -97,6 +108,7 @@ def main() -> None:
         help="serve prior, px per rad (5 matched 13 real serves 40%% closer than 20)",
     )
     p.add_argument("--tag", default="", help="suffix for the output file")
+    p.add_argument("--no-racket", action="store_true", help="ignore the racket detector")
     a = p.parse_args()
     video = Path(a.video)
     court = json.loads(Path(a.court or video.with_suffix(".court.json")).read_text())
@@ -109,7 +121,7 @@ def main() -> None:
     row = next(r for r in csv.DictReader(open(a.serves_csv)) if int(r["serve"]) == a.serve)
     t0 = float(row["overhead_start_s"]) - BEFORE_S
     t1 = float(row["overhead_end_s"]) + AFTER_S
-    t, uv_all, sc_all = track(str(video), max(0.0, t0), t1, top, bottom, a.shirt)
+    t, uv_all, sc_all, rk_all = track(str(video), max(0.0, t0), t1, top, bottom, a.shirt)
     # SwingVision playback cuts between rallies: keep the stretch between the cuts around
     # the serve (a sudden jump in where the player is or how big)
     cx, hh = uv_all[:, :23, 0].mean(1), np.ptp(uv_all[:, :23, 1], axis=1)
@@ -117,7 +129,7 @@ def main() -> None:
     mid = int(np.searchsorted(t, float(row["overhead_start_s"])))
     lo = max([k + 1 for k in cut if k < mid], default=0)
     hi = min([k + 1 for k in cut if k >= mid], default=len(t))
-    t, uv_all, sc_all = t[lo:hi], uv_all[lo:hi], sc_all[lo:hi]
+    t, uv_all, sc_all, rk_all = t[lo:hi], uv_all[lo:hi], sc_all[lo:hi], rk_all[lo:hi]
     fps = 1.0 / float(np.median(np.diff(t)))
     print(f"serve {a.serve}: {len(t)} distinct frames, about {fps:.0f} fps")
 
@@ -129,6 +141,14 @@ def main() -> None:
     col = [names.index(k.name) for k in kps]
     uv = uv_all[:, col][None]  # (1, T, K, 2)
     vis = (sc_all[:, col] > MIN_SCORE)[None]
+    if not a.no_racket:
+        # the racket box centre sits about halfway along the racket (grip to head centre)
+        rb, rl = clip.racket_head
+        kps.append(Keypoint("racket_mid", rb, tuple(0.55 * np.asarray(rl))))
+        ok = ~np.isnan(rk_all[:, 0])
+        uv = np.concatenate([uv, np.nan_to_num(rk_all)[None, :, None]], axis=2)
+        vis = np.concatenate([vis, ok[None, :, None]], axis=2)
+        print(f"racket seen in {ok.mean() * 100:.0f}% of frames")
     print(f"{len(kps)} keypoints; seen {vis.mean() * 100:.0f}% of keypoint-frames")
 
     # contact: the right wrist's highest point in the picture (right-handed server)
@@ -167,7 +187,7 @@ def main() -> None:
 
     out = video.with_suffix(f".serve{a.serve}{a.tag}.npz")
     np.savez(out, t=t, qpos=res.qpos, uv=uv_all, score=sc_all, spec=spec, fps=fps,
-             tc_user=tc_user)  # fmt: skip
+             tc_user=tc_user, racket=rk_all)  # fmt: skip
     print("saved", out)
 
     # check strip: fitted skeleton (blue) and detections (orange) on six frames
