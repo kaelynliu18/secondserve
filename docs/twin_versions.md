@@ -18,3 +18,4 @@ how steady the twin is, and whether it finishes the serve. GIFs are in `media/ar
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | v0 | First run: 3D serve straight into the twin | 14.7 px | 12.0 deg | n/a | n/a | No: fell at 1.4 s of 2.8 s | n/a | none |
 | v1 | 3D serve smoothed before the twin (pelvis 4 Hz, orientation 6 Hz, joints 8 Hz; single-frame glitches removed): unsmoothed, the pelvis moved at up to 13.6 m/s | 12.2 px | 5.8 deg | 1.42 deg, 2.9 mm | 34.8 px | Yes | 14.7 / 16.7 m/s | `twin_kaelyn_serve2.gif`, `twin_overlay_v1.gif` |
+| v2 | 3D serve fitted with the serve prior 4 times weaker (5 instead of 20 px per rad): on 13 serves it matched the video 40% closer | 8.4 px | 7.9 deg | 2.11 deg, 2.8 mm | 33.5 px | No: fell at 94%, in the landing | 21.1 / 20.5 m/s | `twin_overlay_v2.gif` |
