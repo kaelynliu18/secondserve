@@ -90,6 +90,13 @@ def main() -> None:
     p.add_argument("--shirt", default="white", choices=("white", "red"))
     p.add_argument("--court", default=None, help="court json (default: next to the video)")
     p.add_argument("--prior-serves", default="1,3,4,5,6,29,50,51,52,53")
+    p.add_argument(
+        "--prior-weight",
+        type=float,
+        default=5.0,
+        help="serve prior, px per rad (5: 13 real serves matched the video 40%% better than 20, with no loss of consistency)",
+    )
+    p.add_argument("--tag", default="", help="suffix for the output file")
     a = p.parse_args()
     video = Path(a.video)
     court = json.loads(Path(a.court or video.with_suffix(".court.json")).read_text())
@@ -154,11 +161,11 @@ def main() -> None:
     # the same motion at 30 fps has 64x the per-frame acceleration of 240 fps
     res = fit_batch(m, cams, kps, uv, vis, res.qpos, smooth_px=150.0 * (fps / 240) ** 2,
                     robust_px=5.0, limit_px_per_rad=200.0, floor=floor, floor_px_per_m=2000.0,
-                    q_prior=q_prior, prior_px_per_rad=20.0)  # fmt: skip
+                    q_prior=q_prior, prior_px_per_rad=a.prior_weight)  # fmt: skip
     rms = float(np.nanmedian(res.reproj_rms))
     print(f"reprojection error: median {rms:.1f} px per frame (picture {w} px wide)")
 
-    out = video.with_suffix(f".serve{a.serve}.npz")
+    out = video.with_suffix(f".serve{a.serve}{a.tag}.npz")
     np.savez(out, t=t, qpos=res.qpos, uv=uv_all, score=sc_all, spec=spec, fps=fps,
              tc_user=tc_user)  # fmt: skip
     print("saved", out)
@@ -192,7 +199,7 @@ def main() -> None:
         crop = cv2.resize(crop, (360, 360))
         cv2.putText(crop, f"{t[k] - tc_user:+.2f}s", (8, 28), 0, 0.8, (0, 255, 255), 2)
         tiles.append(crop)
-    strip = MEDIA_DIR / "archive" / f"real_serve{a.serve}_fit.jpg"
+    strip = MEDIA_DIR / "archive" / f"real_serve{a.serve}{a.tag}_fit.jpg"
     cv2.imwrite(str(strip), np.hstack(tiles))
     print("check:", strip, "(orange: detected joints, blue: fitted 3D body projected)")
 
