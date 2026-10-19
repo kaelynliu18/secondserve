@@ -13,15 +13,15 @@ The full design is in `docs/design.md`. If this brief and the design disagree, t
 ## 2. MVP scope
 
 In scope:
-- One athlete (me), one goal (ball speed).
-- Two-phone capture (front and side) at 240 fps, multi-view kinematics, tracked racket. A third phone only if my real capture shows two are not accurate enough (decision 017).
+- Any player (demoed on me), one goal (ball speed).
+- One-phone capture (for example a SwingVision setup behind or at the back corner of the court), single-view kinematics with floor contact, a serve pose prior and the court for camera placement, tracked racket (decision 021, which replaced two phones, decision 017). The two-phone pipeline stays as a validation tool.
 - Personal MuJoCo body, a tracking policy that reproduces the serve, an analytic ball impact and flight model.
 - Lever sweep: edit one technique feature, re-simulate under torque limits, rank.
 - A simple mesh viewer with before and after.
 - Benchmarks and a results scoreboard (section 6).
 
 Out of scope until the MVP works. Do not start these without asking:
-- Gaussian-splat avatar, match-a-pro mode, free-search optimisation, muscle models, single-phone mode, any web backend or accounts.
+- Gaussian-splat avatar, match-a-pro mode, free-search optimisation, muscle models, any web backend or accounts.
 
 ## 3. Build order
 
@@ -31,7 +31,7 @@ Work on these in order. Each one is a milestone with acceptance criteria. Do not
 - **M1 Public data.** Loaders and a basic 3D marker viewer for the Bath tennis serve dataset and Driveline OpenBiomechanics pitching. Accept: every trial loads, units and axes are documented and unit-tested, one clip per dataset renders to `media/`.
 - **M2 Physics body.** Generate a MuJoCo humanoid scaled to a subject from marker data, fit joint angles, run the inverse-dynamics check. Accept: residual force on the pelvis reported per trial; target under 10% of body weight.
 - **M3 Tracking and ball.** A policy tracks a public serve and a public pitch in simulation. Analytic ball impact and flight implemented with a hand-computed test case. Accept: tracking error and outcome error written to the scoreboard.
-- **M4 Kinematics from phones.** Calibration, audio sync, multi-view body fit and racket pose. Synthetic two-camera test (front and side) first, then my real capture. Accept: synthetic joint error under 1 degree; real reprojection under 3 px.
+- **M4 Kinematics from one phone.** Camera placement from the court, single-view body fit and racket pose. Synthetic one-camera test on held-out lab serves first, then my real footage. Accept (decision 021): synthetic MPJPE at most 50 mm with trunk rotation and knee bend within 10 degrees and contact height within 5 cm; on real footage, reprojection under 3 px and serve-to-serve consistency.
 - **M5 Join.** My serve reproduced in simulation, plus known-answer tests (for example, restricted knee motion should lower ball speed). Accept: held-out ball speed error and known-answer sign accuracy on the scoreboard.
 - **M6 Ranking.** Lever sweep, same-day ranking stability, comparison against a generic checklist baseline and against my blind expert annotations. Accept: all three on the scoreboard.
 - **M7 Viewer.** three.js mesh viewer with before and after overlay and a scrubber.

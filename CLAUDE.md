@@ -74,12 +74,12 @@ and commit the updated `uv.lock`.
 
 ## Scope
 
-MVP: one athlete, one goal (ball speed), three-phone capture, personal MuJoCo body, tracking
-policy, analytic ball, lever sweep, simple mesh viewer, scoreboard.
+MVP: any player (demoed on the user), one goal (ball speed), one-phone capture (decision 021),
+personal MuJoCo body, tracking policy, analytic ball, lever sweep, simple mesh viewer,
+scoreboard.
 
 Out of scope until the MVP works. Do not start without asking: Gaussian-splat avatar,
-match-a-pro mode, free-search optimisation, muscle models, single-phone mode, any web backend
-or accounts.
+match-a-pro mode, free-search optimisation, muscle models, any web backend or accounts.
 
 ## Scoreboard
 

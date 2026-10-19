@@ -275,7 +275,7 @@ def main() -> None:
     p.add_argument("--refit-hz", type=float, default=12.0)
     p.add_argument(
         "--view",
-        choices=("two", "behind", "side"),
+        choices=("two", "behind", "side", "corner"),
         default="two",
         help="two phones (front and side), or ONE phone: behind and above the server where "
         "SwingVision sits (7 m back, 1 m to the left, 3 m up), or at the side",
@@ -314,6 +314,8 @@ def main() -> None:
         "two": [look_at(target + [0, 6.0, 0.2], target), look_at(target + [6.0, 0, 0.2], target)],
         "behind": [look_at(target + [-1.0, -7.0, 2.0], target)],
         "side": [look_at(target + [6.0, 0, 0.2], target)],
+        # back corner on the racket side, 45 degrees between behind and side, fence height
+        "corner": [look_at(target + [5.0, -5.0, 2.0], target)],
     }[a.view]
     uv, vis = project_all(cams, X)
     rng = np.random.default_rng(a.seed)
