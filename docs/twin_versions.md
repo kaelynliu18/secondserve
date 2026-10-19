@@ -38,3 +38,6 @@ frame on serve 2), so it waits for higher-frame-rate footage.
 Decision after v5 (2026-10-19): the working twin covers the serve through contact plus a short
 margin, because everything that affects the ball happens by contact; the landing (worst seen
 by one camera: the kick-back leg and the feet meeting the floor) is a known gap, fixed later.
+| v6 | Physics-consistent 3D fit: the centre of mass may only accelerate as the feet allow (no support in the air, push not pull, at most 4 g, sideways within friction; acceleration over 40 ms). Sideways force the 3D needs: 4.22 to 1.57 body weights (95th percentile) | 5.5 px | 4.3 deg | 0.75 deg, 1.5 mm | setup 22.9, drive to contact 30.4, landing 39.0 px (v5: 17.9, 37.6, fell) | Yes, landing included | (30 fps: not used to judge) | `twin_overlay_v6.gif` |
+
+v6 needs realistic strength: lower-trunk ceiling 296 N m (about 5 N m/kg) against 773 (13.6 N m/kg) for v5, because the 3D no longer asks for impossible trunk motion. On held-out lab serves the physics term is neutral (one phone behind, MPJPE mean 28.6 to 27.7 mm).
