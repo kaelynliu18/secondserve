@@ -299,6 +299,12 @@ def main() -> None:
         help="Bath serves the prior is built from (never the test serve)",
     )
     p.add_argument("--save", default=None, help="save t, fitted and true qpos (npz)")
+    p.add_argument(
+        "--physics",
+        type=float,
+        default=0.0,
+        help="ground-force feasibility in the whole-serve fit, px per m/s^2 (0: off)",
+    )
     p.add_argument("--init-prior", action="store_true",
                    help="start every frame from the serve prior, its root moved to the "
                    "player's start position and heading (needs --serve-prior)")  # fmt: skip
@@ -372,6 +378,11 @@ def main() -> None:
         print(f"floor: planted foot-point frames {floor[0].mean() * 100:.0f}%")
     if a.serve_prior > 0:
         q_prior = serve_prior(a.clip, [int(x) for x in a.prior_serves.split(",")], t, m)
+    physics = None
+    if a.physics > 0:
+        soles = [g for g in range(m.ngeom) if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_SPHERE
+                 and m.body(m.geom_bodyid[g]).name.endswith("_foot")]  # fmt: skip
+        physics = {"t": t, "px": a.physics, "soles": soles}
     q_tgt = None
     if a.init_prior and q_prior is not None:
         q_tgt = anchor_prior(q_prior, q0)
@@ -390,7 +401,7 @@ def main() -> None:
         res = fit_batch(m, cams, kps, uv, vis, res.qpos, smooth_px=a.smooth_px,
                         robust_px=a.robust_px, limit_px_per_rad=a.limits or 200.0,
                         floor=floor, floor_px_per_m=a.floor, q_prior=q_prior,
-                        prior_px_per_rad=a.serve_prior)  # fmt: skip
+                        prior_px_per_rad=a.serve_prior, physics=physics)  # fmt: skip
     # Joint error as the angle between fitted and true joint rotations (child relative to
     # parent): a three-hinge joint can reach one rotation with different angle triples.
     err = np.degrees(joint_rotation_error(m, res.qpos, q_true))  # (T, B)

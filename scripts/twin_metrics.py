@@ -67,12 +67,25 @@ def main() -> None:
         return float(np.median(np.median(np.linalg.norm(uv - det[inside], axis=-1), axis=1)))
 
     jw, pw = wobble(m, run["t"], run["qpos"])
+    # outside force the 3D serve needs (inverse dynamics, no contact model), body weights
+    import mujoco
+
+    dd, need = mujoco.MjData(m), []
+    for q_, v_, a_ in zip(clip.ref.qpos, clip.ref.qvel, clip.ref.qacc, strict=True):
+        dd.qpos[:], dd.qvel[:], dd.qacc[:] = q_, v_, a_
+        mujoco.mj_inverse(m, dd)
+        need.append(dd.qfrc_inverse[:3].copy())
+    need = np.array(need) / (clip.mass_kg * 9.81)
+    side95 = float(np.percentile(np.hypot(need[:, 0], need[:, 1]), 95))
+    vert = [round(float(x), 2) for x in np.percentile(need[:, 2], [5, 95])]
     sp = meta.get("tip_speed_at_contact_mps", {})
     print(json.dumps({
         "3d_vs_video_px": round(px(q_ref), 1),
         "twin_follows_3d_deg": round(meta["joint_error_deg"], 2),
         "wobble_joints_deg": round(jw, 2), "wobble_pelvis_mm": round(pw, 1),
         "twin_vs_video_px": round(px(q_twin), 1), "finished": not meta["fell"],
+        "3d_sideways_force_bw_95": round(side95, 2),
+        "3d_vertical_force_bw_5_95": vert,
         "racket_speed_twin_mps": round(sp.get("sim", float("nan")), 1),
         "racket_speed_3d_mps": round(sp.get("ref", float("nan")), 1),
     }))  # fmt: skip

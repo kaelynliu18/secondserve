@@ -110,3 +110,27 @@ def test_batch_fit_beats_per_frame_on_noisy_views_with_wild_detections() -> None
     assert err(batch.qpos) < 0.7 * err(plain.qpos)
     clean = fit_batch(m, cams, kps, uv, vis, q_true.copy(), smooth_px=50.0)
     assert err(clean.qpos) < 1e-3  # under a millimetre from the truth
+
+
+def test_physics_term_free_fall_is_free_and_hovering_is_not():
+    """Known answer: in the air only gravity acts. A body falling freely needs no ground
+    force (no cost); the same body hovering at a fixed height needs 1 g of support it cannot
+    get in the air (cost w^2 g^2 per inner frame)."""
+    import mujoco
+
+    from secondserve.kinematics.multiview import _physics_rows
+
+    m = _kin_model()
+    d = mujoco.MjData(m)
+    T = 12
+    t = np.arange(T) / 60.0
+    q0 = m.qpos0.copy()
+    fall = np.tile(q0, (T, 1))
+    fall[:, 2] = 2.0 - 0.5 * 9.81 * t**2
+    hover = np.tile(q0, (T, 1))
+    hover[:, 2] = 2.0
+    ph = {"t": t, "px": 1.0, "air_m": -10.0}  # every frame counts as in the air
+    c_fall, _ = _physics_rows(m, d, fall, ph, False, [], [], [], [], 0.0, 0)
+    c_hover, _ = _physics_rows(m, d, hover, ph, False, [], [], [], [], 0.0, 0)
+    assert c_fall < 1e-6
+    assert abs(c_hover - (T - 2) * 9.81**2) < 1e-3

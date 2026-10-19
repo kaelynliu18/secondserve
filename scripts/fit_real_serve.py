@@ -123,6 +123,9 @@ def main() -> None:
         "possible motion becomes the start and the guide (root included)",
     )
     p.add_argument("--twin-weight", type=float, default=10.0, help="twin guide, px per rad")
+    p.add_argument(
+        "--physics", type=float, default=0.0, help="ground-force feasibility, px per m/s^2 (0: off)"
+    )
     p.add_argument("--twin-root", type=float, default=200.0, help="twin guide, px per m")
     a = p.parse_args()
     video = Path(a.video)
@@ -215,10 +218,15 @@ def main() -> None:
     # smoothness acts on per-frame acceleration, which grows with the frame interval squared:
     # the same motion at 30 fps has 64x the per-frame acceleration of 240 fps
     smooth = 150.0 * (fps / 240) ** 2 * a.smooth_scale
+    physics = None
+    if a.physics > 0:
+        soles = [g for g in range(m.ngeom) if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_SPHERE
+                 and m.body(m.geom_bodyid[g]).name.endswith("_foot")]  # fmt: skip
+        physics = {"t": t, "px": a.physics, "soles": soles}
     res = fit_batch(m, cams, kps, uv, vis, res.qpos, smooth_px=smooth,
                     robust_px=5.0, limit_px_per_rad=200.0, floor=floor, floor_px_per_m=2000.0,
                     q_prior=q_prior, prior_px_per_rad=a.prior_weight,
-                    prior_root_px_per_m=root_w)  # fmt: skip
+                    prior_root_px_per_m=root_w, physics=physics)  # fmt: skip
     rms = float(np.nanmedian(res.reproj_rms))
     print(f"reprojection error: median {rms:.1f} px per frame (picture {w} px wide)")
 

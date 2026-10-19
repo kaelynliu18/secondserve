@@ -300,6 +300,55 @@ def _frame_rows(model, d, cams, ids, loc, uv_t, valid_t, q, jp, out=None):
     return np.concatenate(rs), np.vstack(Js), np.array(which)
 
 
+def _physics_rows(model, d, q, ph, build, rows, cols, vals, rhs, total, row):
+    """Ground-force feasibility residuals for fit_batch (see its `physics` argument)."""
+    T, nv = q.shape[0], model.nv
+    t_sec = np.asarray(ph["t"], float)
+    w, mu = float(ph["px"]), float(ph.get("mu", 0.8))
+    fmax, air = float(ph.get("fmax", 4 * 9.81)), float(ph.get("air_m", 0.03))
+    soles = list(ph.get("soles", []))
+    rad = model.geom_size[soles, 0] if soles else np.zeros(0)
+    com, Jc, low = np.zeros((T, 3)), np.zeros((T, 3, nv)), np.zeros(T)
+    jc = np.zeros((3, nv))
+    for k in range(T):
+        d.qpos[:] = q[k]
+        mujoco.mj_kinematics(model, d)
+        mujoco.mj_comPos(model, d)
+        com[k] = d.subtree_com[1]
+        mujoco.mj_jacSubtreeCom(model, d, jc, 1)
+        Jc[k] = jc
+        low[k] = float(np.min(d.geom_xpos[soles, 2] - rad)) if soles else 0.0
+    ez = np.array([0.0, 0.0, 1.0])
+    for k in range(1, T - 1):
+        h1, h2 = t_sec[k] - t_sec[k - 1], t_sec[k + 1] - t_sec[k]
+        coef = (2 / (h1 * (h1 + h2)), -2 / (h1 * h2), 2 / (h2 * (h1 + h2)))
+        f = coef[0] * com[k - 1] + coef[1] * com[k] + coef[2] * com[k + 1] + 9.81 * ez
+        terms = []  # (residual m/s^2, gradient of the residual with respect to f)
+        if low[k] > air:
+            terms += [(f[i], np.eye(3)[i]) for i in range(3)]
+        else:
+            if f[2] < 0:
+                terms.append((f[2], ez))
+            if f[2] > fmax:
+                terms.append((f[2] - fmax, ez))
+            hz = float(np.hypot(f[0], f[1]))
+            if hz > mu * max(f[2], 0.0) and hz > 1e-9:
+                g_ = np.array([f[0] / hz, f[1] / hz, -mu if f[2] > 0 else 0.0])
+                terms.append((hz - mu * max(f[2], 0.0), g_))
+        for r_, g_ in terms:
+            total += float((w * r_) ** 2)
+            if build:
+                for i, cf in zip((k - 1, k, k + 1), coef, strict=True):
+                    jr = w * cf * (g_ @ Jc[i])
+                    nz = np.nonzero(jr)[0]
+                    rows.append(np.full(len(nz), row))
+                    cols.append(i * nv + nz)
+                    vals.append(jr[nz])
+                rhs.append(np.array([w * r_]))
+                row += 1
+    return total, row
+
+
 def fit_batch(
     model: mujoco.MjModel, cams: list[Camera], kps: list[Keypoint], uv: np.ndarray,
     valid: np.ndarray, q_init: np.ndarray, smooth_px: float = 50.0, robust_px: float = 10.0,
@@ -307,8 +356,17 @@ def fit_batch(
     floor: tuple[np.ndarray, np.ndarray] | None = None, floor_px_per_m: float = 0.0,
     q_prior: np.ndarray | None = None, prior_px_per_rad: float = 0.0,
     prior_root_px_per_m: float = 0.0,
+    physics: dict | None = None,
 ) -> FitResult:  # fmt: skip
     """Fit the whole motion at once (bundle-adjustment style), starting from q_init (T, nq).
+
+    physics (off by default): the motion must be one a body can produce. From the centre of
+    mass's acceleration (second difference over the frame times), the ground force per unit
+    mass it needs is f = a + g_up. With no sole on the floor (lowest sole point higher than
+    `air_m`), f must be zero (only gravity acts in the air); on the floor the feet can push but
+    not pull (f_z >= 0), at most `fmax` (m/s^2, default 4 g), and sideways only within
+    friction (|f_xy| <= mu f_z). Violations cost `px` pixels per m/s^2. Keys: t (T,) frame
+    times in s (required), px, mu (0.8), fmax, air_m (0.03), soles (sole sphere geom ids).
 
     Optional single-camera aids (off by default):
     floor = (planted (T, K) bool, height (K,) m): a planted keypoint's height is pulled to its
@@ -406,6 +464,9 @@ def fit_batch(
                     vals.append(np.full(len(hit), limit_px_per_rad))
                     rhs.append(limit_px_per_rad * over[hit])
                     row += len(hit)
+        if physics is not None and physics.get("px", 0.0) > 0:
+            total, row = _physics_rows(model, d, q, physics, build, rows, cols, vals, rhs,
+                                       total, row)  # fmt: skip
         a = accel(q)
         total += float(np.sum((smooth_px * a) ** 2))
         if not build:
