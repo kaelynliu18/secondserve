@@ -319,10 +319,14 @@ def _physics_rows(model, d, q, ph, build, rows, cols, vals, rhs, total, row):
         Jc[k] = jc
         low[k] = float(np.min(d.geom_xpos[soles, 2] - rad)) if soles else 0.0
     ez = np.array([0.0, 0.0, 1.0])
-    for k in range(1, T - 1):
-        h1, h2 = t_sec[k] - t_sec[k - 1], t_sec[k + 1] - t_sec[k]
+    # acceleration over about `span_s` either side: over one 4 ms frame (240 fps) a 1 mm
+    # wobble of the centre of mass reads as 23 g, so the stencil must be wider than the noise
+    span = float(ph.get("span_s", 0.04))
+    s_ = max(1, int(round(span / float(np.median(np.diff(t_sec))))))
+    for k in range(s_, T - s_):
+        h1, h2 = t_sec[k] - t_sec[k - s_], t_sec[k + s_] - t_sec[k]
         coef = (2 / (h1 * (h1 + h2)), -2 / (h1 * h2), 2 / (h2 * (h1 + h2)))
-        f = coef[0] * com[k - 1] + coef[1] * com[k] + coef[2] * com[k + 1] + 9.81 * ez
+        f = coef[0] * com[k - s_] + coef[1] * com[k] + coef[2] * com[k + s_] + 9.81 * ez
         terms = []  # (residual m/s^2, gradient of the residual with respect to f)
         if low[k] > air:
             terms += [(f[i], np.eye(3)[i]) for i in range(3)]
@@ -338,7 +342,7 @@ def _physics_rows(model, d, q, ph, build, rows, cols, vals, rhs, total, row):
         for r_, g_ in terms:
             total += float((w * r_) ** 2)
             if build:
-                for i, cf in zip((k - 1, k, k + 1), coef, strict=True):
+                for i, cf in zip((k - s_, k, k + s_), coef, strict=True):
                     jr = w * cf * (g_ @ Jc[i])
                     nz = np.nonzero(jr)[0]
                     rows.append(np.full(len(nz), row))
@@ -366,7 +370,8 @@ def fit_batch(
     `air_m`), f must be zero (only gravity acts in the air); on the floor the feet can push but
     not pull (f_z >= 0), at most `fmax` (m/s^2, default 4 g), and sideways only within
     friction (|f_xy| <= mu f_z). Violations cost `px` pixels per m/s^2. Keys: t (T,) frame
-    times in s (required), px, mu (0.8), fmax, air_m (0.03), soles (sole sphere geom ids).
+    times in s (required), px, mu (0.8), fmax, air_m (0.03), soles (sole sphere geom ids),
+    span_s (0.04: half-width of the acceleration stencil).
 
     Optional single-camera aids (off by default):
     floor = (planted (T, K) bool, height (K,) m): a planted keypoint's height is pulled to its

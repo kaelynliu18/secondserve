@@ -129,7 +129,7 @@ def test_physics_term_free_fall_is_free_and_hovering_is_not():
     fall[:, 2] = 2.0 - 0.5 * 9.81 * t**2
     hover = np.tile(q0, (T, 1))
     hover[:, 2] = 2.0
-    ph = {"t": t, "px": 1.0, "air_m": -10.0}  # every frame counts as in the air
+    ph = {"t": t, "px": 1.0, "air_m": -10.0, "span_s": 1 / 60}  # all in the air, 1-frame span
     c_fall, _ = _physics_rows(m, d, fall, ph, False, [], [], [], [], 0.0, 0)
     c_hover, _ = _physics_rows(m, d, hover, ph, False, [], [], [], [], 0.0, 0)
     assert c_fall < 1e-6
