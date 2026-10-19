@@ -165,29 +165,38 @@ def bath_clip(
     sole_calib: str = "extremes",
     anatomical: bool = False,
     height_m: float | None = None,
+    mass_kg: float | None = None,
+    motion: tuple[np.ndarray, float, int] | None = None,
+    name: str | None = None,
 ) -> Clip:
     """A Bath serve as a tracking clip (right-handed player; racket on the right hand).
     anatomical: anatomical limb joints (decision 019). height_m: scale the lab player's body
     and motion uniformly to this standing height (a first personal body for a filmed player
-    of that height; mass follows from the same BMI default)."""
+    of that height; mass follows from the same BMI default unless `mass_kg` is given).
+    motion: (qpos (T, nq) on this body, rate Hz, contact frame) replaces the lab serve as the
+    reference, so the clip tracks a filmed player's own serve on the scaled body."""
     s = bath.load_trial(trial_id)
     if height_m is not None:
         s = dataclasses.replace(s, markers=s.markers * (height_m / bath_defaults(s.markers)[0]))
     _, mass = bath_defaults(s.markers)
+    if mass_kg is not None:
+        mass = mass_kg
     body, _ = fit_bath_body(s.markers, s.rate_hz, mass, TRACK_CUTOFF_HZ, anatomical=anatomical)
+    rate_hz, contact_frame = s.rate_hz, s.contact_frame
+    if motion is not None:
+        body.qpos, rate_hz, contact_frame = motion
     ankle = [body.model.joint(f"{side}_ankle_{a}").qposadr[0] for side in "rl" for a in "xyz"]
-    body.qpos[:, ankle] = lowpass(body.qpos[:, ankle], s.rate_hz, BATH_ANKLE_CUTOFF_HZ)
-    ref = Reference.from_qpos(body.model, body.qpos, s.rate_hz)
+    body.qpos[:, ankle] = lowpass(body.qpos[:, ankle], rate_hz, BATH_ANKLE_CUTOFF_HZ)
+    ref = Reference.from_qpos(body.model, body.qpos, rate_hz)
     ceilings = _apply_floors(torque_ceilings_from_reference(body.model, ref), mass)
     contacts = foot_contacts(
         body.model,
         body.qpos,
         body.segments,
-        rate_hz=s.rate_hz if sole_calib == "standing" else None,
+        rate_hz=rate_hz if sole_calib == "standing" else None,
     )
-    sim = build_sim_model(
-        body.segments, ceilings, contacts, SIM_TIMESTEP, f"bath_{trial_id}", sole=sole
-    )
+    name = name or f"bath_{trial_id}"
+    sim = build_sim_model(body.segments, ceilings, contacts, SIM_TIMESTEP, name, sole=sole)
     _stabilise_hands(sim)
     apply_joint_ranges(sim, ref.qpos)
     set_sole_condim(sim, condim)
@@ -199,8 +208,92 @@ def bath_clip(
         "r_foot": ("r_foot", seg["r_foot"].end), "l_foot": ("l_foot", seg["l_foot"].end),
         "head": ("head", seg["head"].end),
     }  # fmt: skip
-    return Clip(f"bath_{trial_id}", sim, body.model, ref, end_points, ("racket", racket.end),
-                s.contact_frame, mass)  # fmt: skip
+    return Clip(name, sim, body.model, ref, end_points, ("racket", racket.end),
+                contact_frame, mass)  # fmt: skip
+
+
+def resample_motion(model: mujoco.MjModel, t: np.ndarray, qpos: np.ndarray,
+                    rate_hz: float) -> tuple[np.ndarray, np.ndarray]:  # fmt: skip
+    """(t_new, qpos_new) at a steady `rate_hz` from motion sampled at times t (s, possibly
+    uneven, as from a screen recording): cubic splines for hinge angles and positions, slerp
+    for ball and free-joint orientations (MuJoCo quaternions are w, x, y, z)."""
+    from scipy.interpolate import CubicSpline
+    from scipy.spatial.transform import Rotation, Slerp
+
+    tn = np.arange(t[0], t[-1], 1.0 / rate_hz)
+    out = np.zeros((len(tn), model.nq))
+    for j in range(model.njnt):
+        a = model.jnt_qposadr[j]
+        typ = model.jnt_type[j]
+        if typ == mujoco.mjtJoint.mjJNT_FREE:
+            out[:, a : a + 3] = CubicSpline(t, qpos[:, a : a + 3])(tn)
+            qa = a + 3
+        elif typ == mujoco.mjtJoint.mjJNT_BALL:
+            qa = a
+        else:
+            out[:, a] = CubicSpline(t, qpos[:, a])(tn)
+            continue
+        quat = qpos[:, qa : qa + 4]
+        r = Rotation.from_quat(np.column_stack([quat[:, 1:], quat[:, :1]]))
+        xyzw = Slerp(t, r)(tn).as_quat()
+        out[:, qa : qa + 4] = np.column_stack([xyzw[:, 3:], xyzw[:, :3]])
+    return tn, out
+
+
+# Smoothing of one-camera motion before the twin tracks it (Hz). Depth from one view jitters
+# frame to frame: unfiltered, the player's first real serve had the pelvis moving at up to
+# 13.6 m/s and needing up to 50 body weights of outside force (2026-10-19). The pelvis is
+# filtered hardest; limbs keep enough bandwidth for the arm whip.
+REAL_ROOT_POS_HZ, REAL_ROOT_ROT_HZ, REAL_JOINT_HZ = 4.0, 6.0, 8.0
+
+
+def smooth_motion(model: mujoco.MjModel, qpos: np.ndarray, rate_hz: float) -> np.ndarray:
+    """(T, nq) qpos smoothed: zero-lag low-pass of the root position, orientations
+    (quaternions filtered component-wise and renormalised, sign-aligned first) and hinge
+    angles, at REAL_ROOT_POS_HZ, REAL_ROOT_ROT_HZ and REAL_JOINT_HZ."""
+    out = qpos.copy()
+    for j in range(model.njnt):
+        a = model.jnt_qposadr[j]
+        typ = model.jnt_type[j]
+        if typ == mujoco.mjtJoint.mjJNT_FREE:
+            out[:, a : a + 3] = lowpass(qpos[:, a : a + 3], rate_hz, REAL_ROOT_POS_HZ)
+            qa, hz = a + 3, REAL_ROOT_ROT_HZ
+        elif typ == mujoco.mjtJoint.mjJNT_BALL:
+            qa, hz = a, REAL_JOINT_HZ
+        else:
+            out[:, a] = lowpass(qpos[:, a], rate_hz, REAL_JOINT_HZ)
+            continue
+        quat = qpos[:, qa : qa + 4].copy()
+        for k in range(1, len(quat)):  # q and -q are the same rotation: keep one hemisphere
+            if quat[k] @ quat[k - 1] < 0:
+                quat[k] = -quat[k]
+        f = lowpass(quat, rate_hz, hz)
+        out[:, qa : qa + 4] = f / np.linalg.norm(f, axis=1, keepdims=True)
+    return out
+
+
+def real_clip(npz_path: str, mass_kg: float | None = None, rate_hz: float = 120.0) -> Clip:
+    """A filmed player's serve (the npz from scripts/fit_real_serve.py) as a tracking clip on
+    their scaled body: single-frame glitches removed (3-frame median), resampled to a steady
+    `rate_hz`, then smoothed (smooth_motion)."""
+    from pathlib import Path
+
+    r = np.load(npz_path)
+    spec = str(r["spec"])  # e.g. bath:39:anat:h1.626, the body the motion was fitted on
+    fields = spec.split(":")
+    height = next(float(f[1:]) for f in fields if f.startswith("h") and f[1:2].isdigit())
+    base = bath_clip(int(fields[1]), anatomical="anat" in fields, height_m=height)
+    from scipy.signal import medfilt
+
+    q = np.array(r["qpos"])
+    for k in range(q.shape[1]):
+        q[:, k] = medfilt(q[:, k], 3)
+    tn, qn = resample_motion(base.sim, r["t"], q, rate_hz)
+    qn = smooth_motion(base.sim, qn, rate_hz)
+    contact = int(np.argmin(np.abs(tn - float(r["tc_user"]))))
+    return bath_clip(int(fields[1]), anatomical="anat" in fields, height_m=height,
+                     mass_kg=mass_kg, motion=(qn, rate_hz, contact),
+                     name=f"real_{Path(npz_path).stem}")  # fmt: skip
 
 
 def mound_slope(markers: np.ndarray, throws: str, foot_plant_frame: int) -> float:

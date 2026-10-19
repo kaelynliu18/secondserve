@@ -60,6 +60,12 @@ def load_clip(spec: str) -> Clip:
     A trailing `:anat` builds the body with anatomical limb joints (decision 019), e.g.
     `bath:39:anat`. A field `h1.626` scales a Bath body and motion to that standing height
     in metres (a first personal body for a filmed player), e.g. `bath:39:anat:h1.626`."""
+    if spec.startswith("real:"):  # real:<npz from fit_real_serve.py>[:m56.7]
+        from secondserve.sim.clips import real_clip
+
+        parts = spec[5:].rsplit(":m", 1)
+        mass = float(parts[1]) if len(parts) == 2 and parts[1][:1].isdigit() else None
+        return real_clip(parts[0] if mass is not None else spec[5:], mass_kg=mass)
     kind, ident, *rest = spec.split(":")
     anatomical = "anat" in rest
     height = next((float(r[1:]) for r in rest if r.startswith("h") and r[1:2].isdigit()), None)
