@@ -13,6 +13,10 @@ versions stay in the git history).
 | `m4_input_views.png` | M4 input | What the two phones see: the 2D points the 3D fit takes, exact and with realistic noise |
 | `m4_detector_check.png` | M4 joint finder | RTMW's detected joints (blue) against the true joints (grey circles) on a rendered body |
 | `m4_synthetic_fit.png` | M4 3D fit | Two virtual phones: joint error per joint and over the serve |
+| `m4_synthetic_fit_px6.png` | M4 3D fit | Two virtual phones with 6 px detector noise |
+| `m4_synthetic_fit_px6_behind.png` | M4 3D fit | One phone behind (the SwingVision spot), 6 px noise: joint error per joint and over the serve |
+| `m4_synthetic_fit_px6_side.png` | M4 3D fit | One phone at the side, 6 px noise |
+| `m4_synthetic_fit_px6_corner.png` | M4 3D fit | One phone at the back corner, 6 px noise |
 
 Regenerate: `scripts/render_twin.py` (twin clip; `--solid` and `--mesh` for other looks),
 `scripts/m4_synthetic_fit.py`, `scripts/m4_detector_check.py`, `scripts/consistency_check.py`.

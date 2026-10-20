@@ -1,3 +1,6 @@
+> **Superseded (decision 021):** capture is now one phone from behind, the SwingVision spot.
+> This two-phone guide is kept for the validation setup only.
+
 # Filming guide: the one recording session
 
 One outing, about 40 minutes on court, that gives everything the MVP needs from you: a test

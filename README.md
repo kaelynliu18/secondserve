@@ -18,7 +18,13 @@ design and `KICKOFF.md` for scope and build order.
   (target 5%), with the hips about 40 deg under-rotated at contact. The same settings,
   untuned, take the validation pitch (Driveline) from 7.2 to 4.5 deg. The analytic ball model
   is joined to the simulated racket. Renders show the twin as an SMPL-X body hologram.
-- Next: M4, kinematics from two phones (decision 017).
+- M4 phone capture (in progress): one phone from behind, the SwingVision spot (decision 021,
+  replacing two phones). On held-out lab serves with known truth the one-phone 3D fit is
+  25-32 mm (two phones 13 mm). On the player's own SwingVision clip, 12 of 13 serves match the
+  video within 9.7-13.1 px; her physics twin (v7, `docs/twin_versions.md`) finishes the serve
+  at 4.8 deg with human-level strength, and v6 settings finish 4 more serves. Open: the twin
+  under-copies the sideways trunk tilt in the drive, so its arms lag the video.
+- Next: fix the twin's trunk tracking, then M5, the what-if engine.
 
 ## Scoreboard
 
@@ -28,7 +34,8 @@ Rows 8 and 9 (M3) are measured; the rest are "not yet measured".
 ## Latest demo clip
 
 `media/m3_twin_bath.gif`: the serve twin (blue stick figure: simulated joint centres) against the recording (grey).
-Index of clips: `media/README.md`.
+The player's own twin drawn on her video (`media/archive/twin_overlay_v7.gif`) stays local:
+it is her footage. Index of clips: `media/README.md`.
 
 ## How to run
 
