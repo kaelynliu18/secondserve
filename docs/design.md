@@ -131,6 +131,12 @@ Takeaway: tracking a video-derived motion with a physics policy is proven, inclu
 
 ## 5. Capture protocol
 
+> **Superseded (decision 021, 2026-10-18):** capture is one phone from behind, the SwingVision
+> spot, because many players already film there. On held-out lab serves the one-phone 3D fit
+> is 25-32 mm with floor contact, a serve prior and a physics term; the player's own serves are
+> rebuilt within 9.7-13.1 px on 12 of 13. The reasoning below is kept as the record of the
+> original plan; two phones stay a validation tool.
+
 Record with three tripod-mounted phones at 240 fps; two phones is the minimum that supports a physics twin, and one phone is a later lite mode.
 
 ### Why three
