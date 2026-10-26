@@ -156,6 +156,12 @@ def main() -> None:
     p.add_argument("--slip-weight", type=float, default=0.0)
     p.add_argument("--sole-weight", type=float, default=0.0)
     p.add_argument("--pelvis-rot-weight", type=float, default=0.0)
+    p.add_argument(
+        "--upper-weight",
+        type=float,
+        default=0.0,
+        help="per m^2 of upper-body position error relative to the pelvis",
+    )
     p.add_argument("--pelvis-weight", type=float, default=10.0)
     p.add_argument(
         "--ground-ref",
@@ -179,7 +185,8 @@ def main() -> None:
                       seed=a.seed, vel_weight=a.vel_weight, foot_weight=a.foot_weight,
                       smooth_weight=a.smooth_weight, slip_weight=a.slip_weight,
                       sole_weight=a.sole_weight, pelvis_weight=a.pelvis_weight,
-                      pelvis_rot_weight=a.pelvis_rot_weight, workers=a.workers)  # fmt: skip
+                      pelvis_rot_weight=a.pelvis_rot_weight, upper_weight=a.upper_weight,
+                      workers=a.workers)  # fmt: skip
     out = Path("runs/optim") / (a.clip.replace(":", "_") + (f"_{a.tag}" if a.tag else ""))
     out.mkdir(parents=True, exist_ok=True)
     make_env = partial(build_env, a.clip, a.ground_ref, env_kw, a.seed)

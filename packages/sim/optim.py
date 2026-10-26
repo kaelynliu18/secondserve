@@ -53,8 +53,18 @@ class OptimConfig:
     # without it the whole body could face the wrong way at no cost: the serve twin reached
     # contact with the hips 40 degrees under-rotated (2026-10-16).
     pelvis_rot_weight: float = 0.0
+    # per m^2 of upper-body position error (shoulders, elbows, wrists, racket grip, head;
+    # body origins relative to the pelvis, as in root-relative MPJPE). Joint-angle error
+    # weighs every joint alike, so a trunk tilt that moves the whole arm cost no more than a
+    # wrist: the one-camera twin under-copied the trunk tilt by 8-20 deg in the drive and its
+    # hitting hand ended about 30 cm off the video (2026-10-19).
+    upper_weight: float = 0.0
     workers: int = 1  # processes evaluating a generation's candidates in parallel
 
+
+# Bodies whose origins (shoulder, elbow, wrist, racket grip, neck) the upper-body term scores.
+UPPER_BODIES = ("thorax", "head", "r_upper_arm", "r_forearm", "r_hand", "racket",
+                "l_upper_arm", "l_forearm", "l_hand")  # fmt: skip
 
 # The recording's foot counts as planted when its origin (the ankle) is below this height
 # (m) and slower than this speed (m/s); Bath standing ankles sit 6-11 cm up.
@@ -124,6 +134,15 @@ def set_state(env: TrackingEnv, t: float, qpos: np.ndarray, qvel: np.ndarray) ->
     mujoco.mj_forward(env.m, env.d)
 
 
+def upper_mse(xpos: np.ndarray, xpos_ref: np.ndarray, ids: list[int], pelvis: int) -> float:
+    """Mean squared distance (m^2) between the bodies `ids` of two poses, each measured from
+    its own pelvis. xpos, xpos_ref: (nbody, 3) world frame, metres. 0 when ids is empty."""
+    if not ids:
+        return 0.0
+    d = (xpos[ids] - xpos[pelvis]) - (xpos_ref[ids] - xpos_ref[pelvis])
+    return float(np.mean(np.sum(d**2, axis=1)))
+
+
 def rollout(
     env: TrackingEnv, t0: float, q0: np.ndarray, v0: np.ndarray, acts: np.ndarray,
 ) -> dict:  # fmt: skip
@@ -131,10 +150,15 @@ def rollout(
     step completed), per-step joint MSE (rad^2), pelvis error (m), joint-velocity MSE
     ((rad/s)^2), mean squared foot position error (m^2), squared horizontal foot speed summed
     over the feet the recording has planted ((m/s)^2), squared hover (m^2) summed over the
-    sole spheres the recording has on the floor, and whether it fell."""
+    sole spheres the recording has on the floor, mean squared upper-body position error
+    relative to the pelvis (m^2; UPPER_BODIES that exist), and whether it fell."""
     set_state(env, t0, q0, v0)
     ts, qs, vs, jerr, perr, verr, ferr, slip, rerr = [], [], [], [], [], [], [], [], []
     feet = [env.m.body(b).id for b in ("l_foot", "r_foot")]
+    names = {env.m.body(i).name for i in range(env.m.nbody)}
+    upper = [env.m.body(b).id for b in UPPER_BODIES if b in names]
+    pelvis = env.m.body("pelvis").id
+    uerr = []
     rd = mujoco.MjData(env.m)
     prev = prev_r = None
     fl = env.m.geom("floor").id
@@ -161,6 +185,7 @@ def rollout(
         rd.qpos[:] = q_r
         mujoco.mj_kinematics(env.m, rd)
         ferr.append(float(np.mean(np.sum((env.d.xpos[feet] - rd.xpos[feet]) ** 2, axis=1))))
+        uerr.append(upper_mse(env.d.xpos, rd.xpos, upper, pelvis))
         cur, cur_r = env.d.xpos[feet].copy(), rd.xpos[feet].copy()
         if prev is None:
             slip.append(0.0)
@@ -180,7 +205,8 @@ def rollout(
     return {"t": np.array(ts), "qpos": np.array(qs), "qvel": np.array(vs),
             "joint_mse": np.array(jerr), "pelvis_err": np.array(perr),
             "vel_mse": np.array(verr), "foot_mse": np.array(ferr), "slip": np.array(slip),
-            "hover": np.array(hover), "pelvis_rot": np.array(rerr), "fell": fell}  # fmt: skip
+            "hover": np.array(hover), "pelvis_rot": np.array(rerr), "upper_mse": np.array(uerr),
+            "fell": fell}  # fmt: skip
 
 
 def fine_replay(
@@ -219,6 +245,8 @@ def window_cost(
         track += cfg.pelvis_rot_weight * np.mean(out["pelvis_rot"])
     if cfg.sole_weight:
         track += cfg.sole_weight * np.mean(out["hover"])
+    if cfg.upper_weight:
+        track += cfg.upper_weight * np.mean(out["upper_mse"])
     if cfg.smooth_weight and acts is not None and len(acts) > 1:
         track += cfg.smooth_weight * np.mean((np.diff(acts, axis=0) / ctrl_dt) ** 2)
     return float(track + cfg.fall_weight * (1.0 - done) ** 2)
