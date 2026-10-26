@@ -1,6 +1,8 @@
 """The four twin measures for one version (docs/twin_versions.md), from a real-serve fit and
 an optimise_clip.py run on it: 3D serve vs video (px), twin vs 3D serve (deg), twin wobble
-above 6 Hz (joints deg, pelvis mm), twin vs video (px), finished, racket speed at contact.
+above 6 Hz (joints deg, pelvis mm), twin vs video (px), finished, racket speed at contact; and
+for the drive (0.6 s before contact to just after) the hitting arm's distance from the video
+(shoulder, elbow, wrist; px) and the twin's sideways trunk-tilt error against the 3D (deg).
 
 Usage: uv run python scripts/twin_metrics.py REAL_NPZ RUN_DIR VIDEO --mass 56.7
 """
@@ -66,6 +68,14 @@ def main() -> None:
         uv, _ = cam.project(keypoint_positions(m, q, kps))
         return float(np.median(np.median(np.linalg.norm(uv - det[inside], axis=-1), axis=1)))
 
+    tc = float(r["tc_user"])
+    drive = (t_vid[inside] >= tc - 0.6) & (t_vid[inside] <= tc + 0.05)
+    arm = [i for i, k in enumerate(kps) if k.name in ("r_shoulder", "r_elbow", "r_wrist")]
+    uv_twin, _ = cam.project(keypoint_positions(m, q_twin[drive], kps))
+    arm_px = float(np.median(np.linalg.norm(uv_twin[:, arm] - det[inside][drive][:, arm], axis=-1)))
+    tilt = [m.jnt_qposadr[m.joint(j).id] for j in ("lumbar_x", "thoracic_x")]
+    tilt_deg = float(np.degrees(np.median(np.abs(q_twin[drive][:, tilt] - q_ref[drive][:, tilt]))))
+
     jw, pw = wobble(m, run["t"], run["qpos"])
     # outside force the 3D serve needs (inverse dynamics, no contact model), body weights
     import mujoco
@@ -84,6 +94,8 @@ def main() -> None:
         "twin_follows_3d_deg": round(meta["joint_error_deg"], 2),
         "wobble_joints_deg": round(jw, 2), "wobble_pelvis_mm": round(pw, 1),
         "twin_vs_video_px": round(px(q_twin), 1), "finished": not meta["fell"],
+        "drive_hitting_arm_vs_video_px": round(arm_px, 1),
+        "drive_trunk_tilt_error_deg": round(tilt_deg, 1),
         "3d_sideways_force_bw_95": round(side95, 2),
         "3d_vertical_force_bw_5_95": vert,
         "racket_speed_twin_mps": round(sp.get("sim", float("nan")), 1),
