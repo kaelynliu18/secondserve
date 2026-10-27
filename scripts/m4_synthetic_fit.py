@@ -300,6 +300,12 @@ def main() -> None:
     )
     p.add_argument("--save", default=None, help="save t, fitted and true qpos (npz)")
     p.add_argument(
+        "--fps",
+        type=float,
+        default=FPS,
+        help="frame rate of the virtual phone (the truth is sampled at it; no blur)",
+    )
+    p.add_argument(
         "--physics",
         type=float,
         default=0.0,
@@ -311,7 +317,7 @@ def main() -> None:
     a = p.parse_args()
     clip = load_clip(a.clip)
     m = clip.sim
-    t = np.arange(0.0, clip.ref.duration, 1.0 / FPS)
+    t = np.arange(0.0, clip.ref.duration, 1.0 / a.fps)
     q_true = np.array([clip.ref.at(m, tk)[0] for tk in t])
     kps = detector_keypoints(clip)
     X = keypoint_positions(m, q_true, kps)
@@ -336,7 +342,7 @@ def main() -> None:
     if a.smooth_hz > 0:  # zero-phase Butterworth along time, per camera and keypoint
         from scipy.signal import butter, filtfilt
 
-        b, aa = butter(2, a.smooth_hz / (FPS / 2))
+        b, aa = butter(2, a.smooth_hz / (a.fps / 2))
         uv = filtfilt(b, aa, uv, axis=1)
     q0 = q_true[0].copy()
     q0[:3] += 0.05
@@ -354,7 +360,7 @@ def main() -> None:
         if a.scale_from == "height":
             height = float(np.sqrt(clip.mass_kg / 23.0))  # Bath default: BMI 23 at height
             known = height_lengths(names, height)
-        head_kps, stance = [ix["neck"], ix["head_top"]], slice(0, int(0.3 * FPS))
+        head_kps, stance = [ix["neck"], ix["head_top"]], slice(0, int(0.3 * a.fps))
         cal = calibrate_from_body(uv, vis, (cams[0].f, cams[1].f), sizes, known, feet,
                                   head_kps, stance)  # fmt: skip
         est = list(cal.cams)
@@ -374,7 +380,7 @@ def main() -> None:
         q0 = start_from_triangulation(m, cams, uv[:, 0], vis[:, 0], ix)
     floor, q_prior = None, None
     if a.floor > 0:
-        floor = planted_feet(m, kps, uv, vis)
+        floor = planted_feet(m, kps, uv, vis, fps=a.fps)
         print(f"floor: planted foot-point frames {floor[0].mean() * 100:.0f}%")
     if a.serve_prior > 0:
         q_prior = serve_prior(a.clip, [int(x) for x in a.prior_serves.split(",")], t, m)
@@ -391,7 +397,7 @@ def main() -> None:
                             limit_px_per_rad=a.limits, robust_px=a.robust_px,
                             q_target=q_tgt)  # fmt: skip
     elif a.refit:
-        res = fit_smooth_refit(m, cams, kps, uv, vis, q0, FPS, a.refit_hz, a.refit, a.prior,
+        res = fit_smooth_refit(m, cams, kps, uv, vis, q0, a.fps, a.refit_hz, a.refit, a.prior,
                                a.limits)  # fmt: skip
     else:
         res = fit_multiview(m, cams, kps, uv, vis, q0, prior_px_per_rad=a.prior,
@@ -418,7 +424,7 @@ def main() -> None:
     mean_abs = float(np.mean(err))
     rms = float(np.sqrt(np.mean(err**2)))
     pel = 100 * float(np.sqrt(np.mean(np.sum((res.qpos[:, :3] - q_true[:, :3]) ** 2, axis=1))))
-    print(f"{a.clip}: {len(t)} frames at {FPS:.0f} fps, {len(kps)} keypoints, view {a.view}, "
+    print(f"{a.clip}: {len(t)} frames at {a.fps:.0f} fps, {len(kps)} keypoints, view {a.view}, "
           f"noise {a.px} px; visible {vis.mean() * 100:.1f}% of keypoint-views")  # fmt: skip
     print(f"raw hinge-angle difference (parametrisation-dependent): mean {raw.mean():.2f} deg")
     print(f"joint rotation error: mean {mean_abs:.3f} deg, RMS {rms:.3f} deg, worst frame-dof "
@@ -435,7 +441,9 @@ def main() -> None:
     )
     print(f"MPJPE (root-relative joint centres): {mpjpe:.1f} mm")
     if a.save:
-        np.savez(a.save, t=t, q_fit=res.qpos, q_true=q_true)
+        # spec, qpos and tc_user let the fit load as a real clip (`real:<npz>`) for the twin.
+        np.savez(a.save, t=t, q_fit=res.qpos, q_true=q_true, qpos=res.qpos, spec=a.clip,
+                 tc_user=clip.contact_frame / clip.ref.rate_hz, fps=a.fps)  # fmt: skip
     sf, st = serve_measures(clip, res.qpos, t), serve_measures(clip, q_true, t)
     for k in sf:
         print(f"  {k:24s} fit {sf[k]:7.3f}  true {st[k]:7.3f}  error {sf[k] - st[k]:+.3f}")

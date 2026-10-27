@@ -295,7 +295,7 @@ def real_clip(
     r = np.load(npz_path)
     spec = str(r["spec"])  # e.g. bath:39:anat:h1.626, the body the motion was fitted on
     fields = spec.split(":")
-    height = next(float(f[1:]) for f in fields if f.startswith("h") and f[1:2].isdigit())
+    height = next((float(f[1:]) for f in fields if f.startswith("h") and f[1:2].isdigit()), None)
     base = bath_clip(int(fields[1]), anatomical="anat" in fields, height_m=height)
     from scipy.signal import medfilt
 
