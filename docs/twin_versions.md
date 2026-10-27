@@ -43,6 +43,24 @@ by one camera: the kick-back leg and the feet meeting the floor) is a known gap,
 v6 needs realistic strength: lower-trunk ceiling 296 N m (about 5 N m/kg) against 773 (13.6 N m/kg) for v5, because the 3D no longer asks for impossible trunk motion. On held-out lab serves the physics term is neutral (one phone behind, MPJPE mean 28.6 to 27.7 mm).
 | v7 | Strength counted only up to 0.2 s after contact (`real:<npz>:m56.7:s0.2` plus `own_need_until_s`), for both the starting ceilings and the own-need raise. In v6 the landing (worst seen by one camera; 793 N m of twist from nowhere) set the right-hip ceiling at 852 N m, 14.9 N m/kg, and the twin leaned on it from the setup on | 5.5 px | 4.8 deg (thirds 2.3 / 4.3 / 6.6; v6 2.3 / 3.7 / 5.8) | 0.79 deg, 1.5 mm | 33.4 px (v6 31.4, same tool) | Yes, landing included | (30 fps: not used to judge) | none |
 
+| v8 | Upper-body position cost in the optimiser (`--upper-weight 1.5`): thorax, head, both arms, hands and racket scored by position relative to the pelvis, so a trunk-tilt error that moves the whole arm costs more than a wrist error. Same strength as v7 | 5.5 px | 4.97 deg | 0.82 deg, 1.4 mm | 14.7 px (v7 33.4) | Yes, landing included | (30 fps: not used to judge; 16.1 / 18.0 m/s, v7 14.8) | `twin_overlay_v8.gif` |
+
+v8 drive measures (0.6 s before contact to just after): hitting arm (shoulder, elbow, wrist) vs
+video 51.2 to 18.2 px, sideways trunk-tilt error vs the 3D serve 8.3 to 5.3 deg. Weights tried:
+
+| Upper weight | Twin follows 3D | Wobble (joints) | Twin vs video | Drive arm vs video | Drive tilt error | Racket (twin / 3D) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 (v7) | 4.8 deg | 0.79 deg | 33.4 px | 51.2 px | 8.3 deg | 14.8 / 18.0 m/s |
+| 1.5 (v8) | 4.97 deg | 0.82 deg | 14.7 px | 18.2 px | 5.3 deg | 16.1 / 18.0 m/s |
+| 2 | 5.34 deg | 0.88 deg | 15.7 px | 17.1 px | 7.9 deg | 17.3 / 18.0 m/s |
+| 3 | 5.17 deg | 0.89 deg | 14.4 px | 17.1 px | 7.2 deg | 17.3 / 18.0 m/s |
+| 10 | 6.51 deg | 1.03 deg | 16.3 px | 16.1 px | 5.5 deg | 16.3 / 18.0 m/s |
+
+1.5 is the only weight that keeps the joint (5.1 deg) and wobble (1.0 deg) targets. The tilt
+error is not monotone in the weight, so part of the spread between weights is optimiser noise.
+Lab check, Bath serve 39 (motion capture, tuned-on serve), weight 3: MPJPE 62.1 to 35.1 mm,
+racket speed at contact -11.8% to -2.2%, joint-angle error 5.1 to 6.0 deg.
+
 v7 strength the twin uses (peak, N m/kg; 56.7 kg): right hip 14.9 to 3.0, right knee 4.2 to 3.0, left hip
 6.6 to 4.0, left ankle 2.6 to 2.0; trunk unchanged (lower trunk 5.2, upper-trunk turn 4.1). The
 hand's fastest moment now falls on the 3D serve's (v6: 0.11 s late). Reference points: lab twins
@@ -58,7 +76,7 @@ the 3D knee is the next thing to check.
 per frame): 9.7, 10.0, 10.8, 10.8, 10.9, 16.5, 10.3, 11.8, 13.1, 10.1, 11.9, 12.6, 12.6. Twelve of 13
 within 9.7-13.1 px; serve 6 is the outlier.
 
-Current twin recipe (v7), from a `fit_real_serve.py` npz; `TC` is the serve's contact time in
+Current twin recipe (v8), from a `fit_real_serve.py` npz; `TC` is the serve's contact time in
 the clip (seconds from its start) plus 0.2:
 
 ```
@@ -66,7 +84,7 @@ uv run python scripts/optimise_clip.py --clip "real:<npz>:m<kg>:s0.2" --ground-r
   --env ground_support=true stance_kappa=16 root_bandwidth=12.566370614359172 \
   ct_bandwidth=25.132741 ankle_armature=0.02 support_follows_recording=true \
   own_need_margin=1.2 action_scale=0.3 own_need_until_s=TC \
-  --window 0.5 --step 0.2 --knots 7 --gens 300 --smooth-weight 1e-3 --pelvis-weight 3 --workers 8
+  --window 0.5 --step 0.2 --knots 7 --gens 300 --smooth-weight 1e-3 --pelvis-weight 3 --upper-weight 1.5 --workers 8
 ```
 
 v6 on four more serves (same session, v6 settings, standard metrics):
