@@ -2,10 +2,10 @@
   "row": 8,
   "metric": "MPJPE, no helper",
   "dataset": "bath:2",
-  "value": 92.6,
+  "value": 36.2,
   "unit": "mm",
-  "commit": "c67b396",
+  "commit": "d90af6d",
   "dirty": false,
-  "date": "2026-10-17",
-  "notes": "held-out test; run bath_2_test_heldout, code be0f2ac; root-relative, joint centres of the human bodies, against the recording; success True; G-MPJPE 94 mm, PA-MPJPE 37 mm, velocity error 20.0 mm/frame and acceleration error 14.8 mm/frame^2 at 30 fps; metrics from scripts/research_metrics.py"
+  "date": "2026-10-26",
+  "notes": "held-out test; run bath_2_upper15, code 2a3dbeb (upper-body position cost, upper_weight 1.5); was 92.6 mm without it; root-relative, joint centres of the human bodies, against the recording; success True; G-MPJPE 41 mm, PA-MPJPE 29 mm, velocity error 14.3 mm/frame and acceleration error 12.6 mm/frame^2 at 30 fps; metrics from scripts/research_metrics.py"
 }
