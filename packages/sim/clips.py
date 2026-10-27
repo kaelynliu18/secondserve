@@ -228,6 +228,7 @@ def resample_motion(model: mujoco.MjModel, t: np.ndarray, qpos: np.ndarray,
     from scipy.spatial.transform import Rotation, Slerp
 
     tn = np.arange(t[0], t[-1], 1.0 / rate_hz)
+    tn = tn[tn <= t[-1]]  # float steps can land a hair past the end (serve 3: 2.7833 s at 120 Hz)
     out = np.zeros((len(tn), model.nq))
     for j in range(model.njnt):
         a = model.jnt_qposadr[j]
