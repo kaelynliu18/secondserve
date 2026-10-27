@@ -99,3 +99,34 @@ v6 on four more serves (same session, v6 settings, standard metrics):
 
 All five finish and meet the joint and wobble targets; pelvis wobble (1.5-1.8 mm) misses 1.2 mm on
 all. Serves 7 and 8 still ask for over 3 body weights sideways: the physics term is weaker there.
+
+v8 on all 13 serves of the session (v6 3D fits, `kaelyn_day2_serveN_v6.npz`, v8 recipe, strength
+window to contact + 0.2 s):
+
+| Serve | 3D vs video | Twin follows 3D | Wobble (joints, pelvis) | Twin vs video | Drive arm vs video | Finished |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 4.9 px | 5.08 deg | 0.92 deg, 1.6 mm | 18.5 px (v6 30.3) | 16.5 px | Yes |
+| 2 | 5.5 px | 4.97 deg | 0.82 deg, 1.4 mm | 14.7 px (v6 31.4) | 18.2 px | Yes |
+| 3 | 6.0 px | 4.92 deg | 0.83 deg, 1.5 mm | 22.2 px | 21.3 px | Yes |
+| 4 | 5.9 px | 4.35 deg | 0.86 deg, 1.5 mm | 16.2 px (v6 38.9) | 18.3 px | Yes |
+| 5 | 5.7 px | 4.26 deg | 0.83 deg, 1.4 mm | 15.8 px | 16.5 px | Yes |
+| 6 | 11.4 px | 7.28 deg | 1.26 deg, 2.3 mm | 30.4 px | 23.0 px | Yes |
+| 7 | 7.2 px | 4.56 deg | 0.84 deg, 1.8 mm | 18.0 px (v6 29.2) | 18.6 px | Yes |
+| 8 | 7.6 px | 4.74 deg | 0.93 deg, 1.7 mm | 22.4 px (v6 31.2) | 16.8 px | Yes |
+| 9 | 8.8 px | 5.28 deg | 1.05 deg, 2.0 mm | 22.1 px | 24.0 px | Yes |
+| 10 | 4.9 px | 3.72 deg | 0.82 deg, 1.4 mm | 15.8 px | 13.8 px | Yes |
+| 11 | 6.8 px | 5.53 deg | 0.90 deg, 1.5 mm | 19.4 px | 19.7 px | Yes |
+| 12 | 7.4 px | 5.27 deg | 1.09 deg, 1.7 mm | 16.6 px | 26.1 px | Yes |
+| 13 | 7.2 px | 5.48 deg | 1.05 deg, 2.0 mm | 20.7 px | 30.0 px | Yes |
+
+All 13 finish. Twin vs video 15-22 px on 12 of 13 (serve 6, whose 3D fit is the worst, 30 px).
+Joint target (5.1 deg) missed on 6 serves (1, 6, 9, 11, 12, 13; all but serve 6 by under
+0.5 deg); wobble target (1.0 deg) on 4 (6, 9, 12, 13). Pelvis wobble 1.4-2.3 mm (target 1.2).
+
+Speed order (`scripts/speed_order.py`, labels by the user, SwingVision speeds relative only):
+the twin's peak racket-head speed at contact does not rank the serves. All 13: rho -0.44;
+first serves (7): -0.25; second serves (6): +0.15. The twin gives the slice second serves a
+higher racket speed than the flat first serves in 79% of pairs (ball speed is not racket speed
+alone: a slice brushes the ball). The 3D serve the twin copies does no better (-0.37), and the
+2D video measures near contact do not rank them either: at about 30 fps the racket near contact
+falls between frames. Figure: `media/m4_speed_order_swingvision.png`.
