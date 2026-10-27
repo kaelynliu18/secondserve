@@ -12,10 +12,10 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 import threading
 import webbrowser
-from functools import partial
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import av
@@ -140,7 +140,7 @@ def main() -> None:
                 out.unlink(missing_ok=True)
                 raise
 
-    class Handler(SimpleHTTPRequestHandler):
+    class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args) -> None:
             pass
 
@@ -151,19 +151,46 @@ def main() -> None:
             self.end_headers()
             self.wfile.write(body)
 
-        def translate_path(self, path: str) -> str:
-            """/clips/serveN.mp4 -> label_clips/serveN.mp4 (file name only, no traversal)."""
-            return str(clips / Path(path).name)
+        def _clip(self) -> None:
+            """Serve /clips/serveN.mp4 from label_clips/ (file name only), with the byte-range
+            requests browsers use for video."""
+            f = clips / Path(self.path).name
+            if not f.is_file():
+                self.send_error(404)
+                return
+            data = f.read_bytes()
+            first, last = 0, len(data) - 1
+            rng = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+            if rng and (rng[1] or rng[2]):
+                if rng[1]:
+                    first, last = int(rng[1]), int(rng[2]) if rng[2] else last
+                else:  # suffix range: the last N bytes
+                    first = max(0, len(data) - int(rng[2]))
+                last = min(last, len(data) - 1)
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {first}-{last}/{len(data)}")
+            else:
+                self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(last - first + 1))
+            self.end_headers()
+            self.wfile.write(data[first : last + 1])
 
         def do_GET(self) -> None:
-            if self.path == "/":
-                self._send(PAGE.encode(), "text/html")
-            elif self.path == "/rows":
-                self._send(json.dumps(read()).encode(), "application/json")
-            elif self.path.startswith("/clips/"):
-                super().do_GET()
-            else:
-                self.send_error(404)
+            try:
+                if self.path == "/":
+                    self._send(PAGE.encode(), "text/html")
+                elif self.path == "/rows":
+                    with lock:
+                        rows = read()
+                    self._send(json.dumps(rows).encode(), "application/json")
+                elif self.path.startswith("/clips/"):
+                    self._clip()
+                else:
+                    self.send_error(404)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the browser dropped a video request it no longer needs
 
         def do_POST(self) -> None:
             msg = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -175,17 +202,18 @@ def main() -> None:
                 for r in rows:
                     if r["serve"] == str(msg["serve"]):
                         r[msg["field"]] = str(msg["value"])
-                with a.csv.open("w", newline="") as f:
+                tmp = a.csv.with_suffix(".tmp")  # write then swap, so a crash never truncates
+                with tmp.open("w", newline="") as f:
                     w = csv.DictWriter(f, fieldnames=list(rows[0]))
                     w.writeheader()
                     w.writerows(rows)
+                tmp.replace(a.csv)
             self._send(b"ok", "text/plain")
 
-    handler = partial(Handler, directory=str(clips))
     url = f"http://127.0.0.1:{a.port}/"
     print(f"labelling page: {url}  (Ctrl+C to stop)")
     webbrowser.open(url)
-    ThreadingHTTPServer(("127.0.0.1", a.port), handler).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
 
 
 if __name__ == "__main__":
