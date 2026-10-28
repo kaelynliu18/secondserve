@@ -173,3 +173,35 @@ from the wrist flips). Held-out mean miss at 240 fps 13.4% to 5.9%. At 30 fps sa
 still costs 9-19% and the fit about 10 more. On dev serves 39, 54, 60, 72 at 240 fps, more
 temporal smoothing (600 against 150 px) was worse on all four, so it stays at 150; dev serve
 72 still misses by 24% and has the worst body fit (40 mm).
+
+## Decision 022 re-runs (commit b6bd1d5)
+
+Lab twins (plain body, `bath_N_upper15_d022`, same recipe as `upper15`), scoreboard rows 8-9.
+Ball: the analytic hit off the twin's racket vs off the recorded racket (not radar-checked).
+
+| Serve | Joint error (old -> new) | Racket speed error (old -> new) | Twin ball vs ref ball (old -> new) |
+| --- | --- | --- | --- |
+| 39 | 5.87 -> 5.62 deg | +3.4 -> +4.9% | 27.2 -> 40.6 vs 39.4 m/s |
+| 2 | 4.95 -> 4.74 deg | -0.7 -> -3.2% | 22.8 -> 27.8 vs 30.4 m/s |
+| 45 | 5.22 -> 5.17 deg | -4.7 -> -6.1% | 7.8 -> 28.6 vs 31.3 m/s |
+| 93 | 5.59 -> 5.48 deg | -1.5 -> +1.8% | 17.3 -> 36.9 vs 38.0 m/s |
+| 108 | 5.08 -> 5.00 deg | +0.8 -> +1.9% | 18.0 -> 33.8 vs 35.3 m/s |
+
+Joint error lower on all 5. Racket speed error larger on 4 of 5 (mean |error| 2.2 -> 3.6%).
+The ball off the twin's strings went from 25-75% slow to within 3-9%: the old twins' racket
+face was wrong at contact, following the flipping wrist. Row 8 MPJPE cells were not re-run.
+
+Player, v9 3D fits (decision-022 body) and v8 twin recipe, all 13 finish:
+
+| Measure (mean over 13) | v8 | v9 | v9 better on |
+| --- | --- | --- | --- |
+| 3D vs video | 6.9 px | 6.2 px | 7 |
+| Twin follows 3D | 5.03 deg | 4.87 deg | 6 |
+| Wobble, joints | 0.94 deg | 0.91 deg | 5 |
+| Twin vs video | 19.5 px | 17.5 px | 10 |
+| Drive arm vs video | 20.2 px | 17.4 px | 9 |
+
+Twin vs video 14.5-23.2 px on all 13: serve 6 30.4 -> 20.1, drive arm on 12 and 13 26-30 ->
+17-19 px. Speed order vs SwingVision still not reproduced (rho -0.27, first serves -0.44); kept
+for the record only, not as proof. The 3D fit's wrist and forearm twist often sit at their
+limits (poorly seen at 30 fps from behind).

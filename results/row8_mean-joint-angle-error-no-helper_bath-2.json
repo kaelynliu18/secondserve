@@ -2,10 +2,10 @@
   "row": 8,
   "metric": "mean joint-angle error, no helper",
   "dataset": "bath:2",
-  "value": 4.948370336569105,
+  "value": 4.735750087622498,
   "unit": "deg",
-  "commit": "d90af6d",
+  "commit": "b6bd1d5",
   "dirty": false,
-  "date": "2026-10-26",
-  "notes": "direct optimisation (decision 016), no helper, run bath_2_upper15, code 2a3dbeb (grounded target, smooth_weight 0.0003, upper_weight 1.5, pelvis_weight 3); whole clip; by thirds 2.4, 3.5, 7.2 deg"
+  "date": "2026-10-28",
+  "notes": "direct optimisation (decision 016), no helper, run bath_2_upper15_d022, code b6bd1d5 (grounded target, smooth_weight 0.0003, upper_weight 1.5, pelvis_weight 3); whole clip; by thirds 2.3, 2.7, 7.1 deg"
 }
