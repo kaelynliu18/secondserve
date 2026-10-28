@@ -155,3 +155,21 @@ better 3D input helps. Sampling the truth itself at the phone rate costs -8 to -
 and under 3% at 240, so at 240 the loss is the fit's. The truth in these runs is the Bath
 reference before decision 022 (hitting-arm angle flips); the fits are re-run on the corrected
 reference.
+
+On the corrected reference (decision 022, code ed70077), the one-phone fits alone, racket-head
+speed at the true contact (scratch scorer on `--save` fits; the twins are not re-run yet):
+
+| Serve | True racket (old truth) | 240 fps fit (old) | 30 fps fit (old) |
+| --- | --- | --- | --- |
+| 2 | 26.1 m/s (26.1) | +7.3% (+2.5) | -21.0% (-21.4) |
+| 45 | 25.1 m/s (25.1) | -8.0% (-20.2) | -20.2% (-18.0) |
+| 93 | 31.6 m/s (29.1) | -4.6% (-1.4) | -31.4% (-25.4) |
+| 108 | 29.4 m/s (33.1) | +3.5% (-29.3) | -32.1% (-41.3) |
+
+The corrected truth now matches the racket head's speed taken straight from the markers at
+180 Hz (e.g. 108: 29.6 m/s from markers, 29.4 truth; 54: 31.2 against 23.2 before), and the
+truth sampled at 240 fps is within 1% of it on all eight serves checked (before: up to +102%,
+from the wrist flips). Held-out mean miss at 240 fps 13.4% to 5.9%. At 30 fps sampling alone
+still costs 9-19% and the fit about 10 more. On dev serves 39, 54, 60, 72 at 240 fps, more
+temporal smoothing (600 against 150 px) was worse on all four, so it stays at 150; dev serve
+72 still misses by 24% and has the worst body fit (40 mm).
