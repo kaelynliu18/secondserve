@@ -130,3 +130,28 @@ higher racket speed than the flat first serves in 79% of pairs (ball speed is no
 alone: a slice brushes the ball). The 3D serve the twin copies does no better (-0.37), and the
 2D video measures near contact do not rank them either: at about 30 fps the racket near contact
 falls between frames. Figure: `media/m4_speed_order_swingvision.png`.
+
+## Whole chain with known truth (Bath, one virtual phone behind)
+
+Bath held-out serves rebuilt from one virtual phone (6 px noise, 3% wild detections, the
+decision 021 fit) at 30 and 240 fps, then a v8 twin on each fit (strength window to contact +
+0.2 s), all scored against the motion capture (`scripts/chain_metrics.py`, code 6200193 and
+e00fece; 60 and 120 fps fits made, twins not run). Racket-head speed at the true contact:
+
+| Serve | fps | 3D MPJPE | Twin MPJPE | True racket | 3D error | Twin error |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2 | 30 | 27.8 mm | 39.8 mm | 26.1 m/s | -21.4% | -24.5% |
+| 2 | 240 | 23.7 mm | 40.8 mm | 26.1 m/s | +2.5% | -0.6% |
+| 45 | 30 | 37.2 mm | 48.4 mm | 25.1 m/s | -18.0% | -16.6% |
+| 45 | 240 | 31.8 mm | 49.8 mm | 25.1 m/s | -20.2% | -10.6% |
+| 93 | 30 | 32.1 mm | 49.9 mm | 29.1 m/s | -25.4% | -26.8% |
+| 93 | 240 | 26.6 mm | 52.2 mm | 29.1 m/s | -1.4% | -17.9% |
+| 108 | 30 | 38.4 mm | 53.9 mm | 33.1 m/s | -41.3% | -44.6% |
+| 108 | 240 | 30.0 mm | 51.6 mm | 33.1 m/s | -29.3% | -26.8% |
+
+Physics does not recover racket speed the video misses: the twin's error follows its 3D
+input's at both frame rates, and the twin's body error (40-54 mm) is above its input's. Only a
+better 3D input helps. Sampling the truth itself at the phone rate costs -8 to -50% at 30 fps
+and under 3% at 240, so at 240 the loss is the fit's. The truth in these runs is the Bath
+reference before decision 022 (hitting-arm angle flips); the fits are re-run on the corrected
+reference.
