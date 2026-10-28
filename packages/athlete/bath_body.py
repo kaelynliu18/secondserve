@@ -183,8 +183,13 @@ def bath_kinematics(markers: np.ndarray, rate_hz: float = bath.RATE_HZ) -> BathB
     elbow_l = hinge_y("free_upper_arm", "free_forearm_hand", "l_elbow", y_trunk)
     wrist_r = hinge_y("hit_forearm", "hit_hand", "r_wrist", y_trunk)
     ref_rot = {"pelvis": pelvis_ref, "thorax": thorax_ref}
+    # The hand's lateral axis is the forearm's (the elbow axis), so the two frames start
+    # without a twist the two-hinge wrist cannot carry. Taken from the wrist's own
+    # functional axis it set them 44-108 degrees apart about the forearm, and the wrist
+    # angles flipped by up to 125 degrees in one frame at contact (Bath 54, 60, 72, 108).
+    # The wrist hinge still points along that functional axis (`hinge_axes`).
     for seg, yh in (("head", y_trunk), ("r_upper_arm", elbow_r), ("r_forearm", elbow_r),
-                    ("r_hand", wrist_r), ("l_upper_arm", elbow_l), ("l_forearm", elbow_l),
+                    ("r_hand", elbow_r), ("l_upper_arm", elbow_l), ("l_forearm", elbow_l),
                     ("r_thigh", knee_r), ("r_shank", knee_r), ("l_thigh", knee_l),
                     ("l_shank", knee_l)):  # fmt: skip
         z = (end[seg] - origin[seg])[k] if seg == "head" else (origin[seg] - end[seg])[k]

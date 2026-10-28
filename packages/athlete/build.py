@@ -20,6 +20,10 @@ METHODS = ("direct", "ik")
 # Racket markers are rigid and define the outcome (head speed at contact); weighting them
 # up makes the hand's soft-tissue markers absorb the racket-hand mismatch (decision 013).
 RACKET_MARKER_WEIGHT = 5.0
+# The hand markers sit a few centimetres from the wrist, so they barely hold it; with the
+# racket on a ball grip, the wrist drifted 200+ degrees from its anatomical start (Bath 60,
+# 72). Metres of marker error per radian of wrist change, as `fit_ik`'s prior_weight.
+WRIST_PRIOR = 0.1
 
 
 @dataclass
@@ -107,5 +111,5 @@ def fit_bath_body(
     qpos = poses_to_qpos(model, poses, extra=[("racket", "r_hand", "grip")])
     racket_w = {n: RACKET_MARKER_WEIGHT for n, seg in MARKER_SEGMENT.items() if seg == "racket"}
     fit = fit_ik(model, mk, MARKER_NAMES, qpos, max_iter=0 if method == "direct" else 20,
-                 weights=racket_w)  # fmt: skip
+                 weights=racket_w, joint_prior={"r_wrist": WRIST_PRIOR})  # fmt: skip
     return FittedBody(model, fit.qpos, poses, segs + [racket], fit.marker_rms), kin

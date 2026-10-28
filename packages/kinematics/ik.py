@@ -53,6 +53,7 @@ def fit_ik(
     max_iter: int = 20,
     tol: float = 1e-7,
     weights: dict[str, float] | None = None,
+    joint_prior: dict[str, float] | None = None,
 ) -> IKResult:
     """Fit qpos frame by frame to markers that have a site `m_<name>` in `model`.
 
@@ -61,6 +62,8 @@ def fit_ik(
     prior_weight: metres of marker error equivalent to 1 rad of hinge deviation.
     weights: marker -> weight (default 1). Rigid, outcome-defining markers (the racket)
         can be weighted up so soft-tissue markers absorb the misfit instead.
+    joint_prior: joint-name prefix -> prior weight replacing `prior_weight` for those
+        hinges (e.g. the wrist, whose markers sit too close to it to hold it).
     """
     data = mujoco.MjData(model)
     used = [n for n in names if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, f"m_{n}") >= 0]
@@ -73,6 +76,10 @@ def fit_ik(
     hinge_qpos = np.array(
         [model.jnt_qposadr[j] for j in range(model.njnt) if model.jnt_type[j] == 3]
     )
+    w_prior = np.full(len(hinge_dofs), prior_weight)
+    hinges = [j for j in range(model.njnt) if model.jnt_type[j] == 3]
+    for prefix, w in (joint_prior or {}).items():
+        w_prior[[k for k, j in enumerate(hinges) if model.joint(j).name.startswith(prefix)]] = w
     T, nv = markers.shape[0], model.nv
     qpos = qpos_init.copy()
     jac = np.zeros((3, nv))
@@ -94,8 +101,8 @@ def fit_ik(
             J[row : row + 3] = w_mk[k] * jac
             r[row : row + 3] = w_mk[k] * (data.site_xpos[sid] - target[k])
             row += 3
-        J[n + np.arange(len(hinge_dofs)), hinge_dofs] = prior_weight
-        r[n:] = prior_weight * (q[hinge_qpos] - qpos_init[t, hinge_qpos])
+        J[n + np.arange(len(hinge_dofs)), hinge_dofs] = w_prior
+        r[n:] = w_prior * (q[hinge_qpos] - qpos_init[t, hinge_qpos])
         return r, J
 
     def solve(q0: np.ndarray, t: int, ok: np.ndarray, target: np.ndarray):
@@ -128,12 +135,13 @@ def fit_ik(
         target = markers[t, cols]
         ok = ~np.isnan(target).any(axis=1)
         # Start from the direct estimate; after frame 0 also from the previous solution,
-        # kept only if clearly better (a tie can be the same pose with a hinge wrapped by
-        # 2 pi, which would break continuity).
+        # kept if 10% better (a tie can be the same pose with a hinge wrapped by 2 pi, which
+        # would break continuity). At "half the cost", Bath 60's elbow left for a worse
+        # minimum for two frames (72 degrees out and back, marker RMS 19 to 27 mm).
         q, cost = solve(qpos_init[t], t, ok, target)
         if t > 0 and max_iter > 0:
             q2, cost2 = solve(qpos[t - 1], t, ok, target)
-            if cost2 < 0.5 * cost and cost - cost2 > 1e-8:
+            if cost2 < 0.9 * cost and cost - cost2 > 1e-8:
                 q = q2
         data.qpos[:] = q
         mujoco.mj_kinematics(model, data)

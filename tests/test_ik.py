@@ -93,3 +93,22 @@ def test_ik_skips_missing_markers() -> None:
     fit = fit_ik(m, mk, NAMES, truth + 0.0, prior_weight=0.0)
     assert np.isfinite(fit.qpos).all()
     assert np.max(fit.marker_rms) < 1e-6
+
+
+def test_joint_prior_holds_only_the_named_joints() -> None:
+    # Both wrists start 0.3 rad off. A heavy prior on the right wrist keeps it at its start
+    # (the prior target); the left wrist, without one, still moves to what its marker shows.
+    m = _model()
+    truth = _random_qpos(m, 3, seed=7)
+    start = truth.copy()
+
+    def adr(side):
+        return [m.jnt_qposadr[j] for j in range(m.njnt) if m.joint(j).name.startswith(side)]
+
+    right, left = adr("r_wrist"), adr("l_wrist")
+    start[:, right + left] += 0.3
+    fit = fit_ik(m, _markers(m, truth), NAMES, start, prior_weight=0.0,
+                 joint_prior={"r_wrist": 1e3})  # fmt: skip
+    assert np.allclose(fit.qpos[:, right], start[:, right], atol=1e-3)
+    moved = np.abs(fit.qpos[:, left] - start[:, left]).max()
+    assert moved > 0.1
