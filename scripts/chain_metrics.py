@@ -30,7 +30,9 @@ def mpjpe_mm(m, q, q_true) -> float:
     a, b = joints(m, q), joints(m, q_true)
     names = [m.body(i).name for i in range(1, m.nbody) if m.body(i).name != "racket"]
     p = names.index("pelvis")
-    return 1000 * float(np.linalg.norm((a - a[:, p : p + 1]) - (b - b[:, p : p + 1]), -1).mean())
+    return 1000 * float(
+        np.linalg.norm((a - a[:, p : p + 1]) - (b - b[:, p : p + 1]), axis=-1).mean()
+    )
 
 
 def score(run: Path) -> dict:
