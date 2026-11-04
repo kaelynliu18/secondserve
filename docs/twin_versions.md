@@ -181,15 +181,21 @@ Ball: the analytic hit off the twin's racket vs off the recorded racket (not rad
 
 | Serve | Joint error (old -> new) | Racket speed error (old -> new) | Twin ball vs ref ball (old -> new) |
 | --- | --- | --- | --- |
-| 39 | 5.87 -> 5.62 deg | +3.4 -> +4.9% | 27.2 -> 40.6 vs 39.4 m/s |
-| 2 | 4.95 -> 4.74 deg | -0.7 -> -3.2% | 22.8 -> 27.8 vs 30.4 m/s |
-| 45 | 5.22 -> 5.17 deg | -4.7 -> -6.1% | 7.8 -> 28.6 vs 31.3 m/s |
-| 93 | 5.59 -> 5.48 deg | -1.5 -> +1.8% | 17.3 -> 36.9 vs 38.0 m/s |
-| 108 | 5.08 -> 5.00 deg | +0.8 -> +1.9% | 18.0 -> 33.8 vs 35.3 m/s |
+| 39 | 5.87 -> 5.62 deg | +3.4 -> +4.9% | 39.2 vs 39.3 -> 40.6 vs 39.4 m/s |
+| 2 | 4.95 -> 4.74 deg | -0.7 -> -3.2% | 29.1 vs 30.4 -> 27.8 vs 30.4 m/s |
+| 45 | 5.22 -> 5.17 deg | -4.7 -> -6.1% | 29.1 vs 31.2 -> 28.6 vs 31.3 m/s |
+| 93 | 5.59 -> 5.48 deg | -1.5 -> +1.8% | 36.2 vs 37.8 -> 36.9 vs 38.0 m/s |
+| 108 | 5.08 -> 5.00 deg | +0.8 -> +1.9% | 34.7 vs 35.3 -> 33.8 vs 35.3 m/s |
 
-Joint error lower on all 5. Racket speed error larger on 4 of 5 (mean |error| 2.2 -> 3.6%).
-The ball off the twin's strings went from 25-75% slow to within 3-9%: the old twins' racket
-face was wrong at contact, following the flipping wrist. Row 8 MPJPE cells were not re-run.
+Joint error lower on all 5, but each column is against its own truth (old twin vs old
+reference, new vs corrected), so this is not like for like. Racket speed error larger on 4 of 5
+(mean |error| 2.2 -> 3.6%). Ball error also larger (mean |error| 3.4 -> 5.5%). Net: the fix did
+not improve the lab twins' numbers. Row 8 MPJPE cells were not re-run.
+
+Correction: this section and commit a0c1885 first said the ball went from 25-75% slow to within
+3-9%, crediting a corrected racket face. That was an artefact: the "old" balls came from
+replaying the old runs' joint angles on the new body, whose hand frame changed. The old values
+above are the ones recorded at d90af6d, on the body they were solved on.
 
 Player, v9 3D fits (decision-022 body) and v8 twin recipe, all 13 finish:
 
