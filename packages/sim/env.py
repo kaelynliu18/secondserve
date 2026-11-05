@@ -31,6 +31,7 @@ import mujoco
 import numpy as np
 from scipy.optimize import nnls
 
+from secondserve.sim.strength import SpeedCurve, limit_ctrl, strength_for_motion
 from secondserve.sim.tracking import Reference, dof_names
 
 G = 9.81
@@ -97,6 +98,15 @@ class EnvConfig:
     # one camera) asked for 793 N m of root torque, set a 15 N m/kg hip ceiling, and the twin
     # leaned on that strength from the setup on (2026-10-19).
     own_need_until_s: float | None = None
+    # Strength that fades with joint speed (design 6.4, `strength.py`): the ceiling becomes the
+    # strength at rest, set so the recording's torques stay reachable at the recording's speeds.
+    # Needs own_need_margin > 0. Top speed per dof: omega_max_margin x the recording's peak,
+    # at least omega_max_floor rad/s (about 2300 deg/s). Not measured on the player. Lower
+    # values read the recording as near top speed and asked for a 15-18 N m/kg knee at
+    # rest on Bath 39 (floor 20, margin 1.2; 2026-11-04, decision 023).
+    speed_strength: bool = False
+    omega_max_margin: float = 2.0
+    omega_max_floor: float = 40.0
     # Diagnostic only, not a strength model: multiply the ceilings of the dofs whose names
     # contain any of `strength_test_keys` (all dofs when empty) by `strength_test_scale`,
     # after `own_need_margin`. Stance stiffness is left as it was, so only strength changes.
@@ -175,6 +185,9 @@ class TrackingEnv:
         self._stiff, self._k, self._c = self._stance_gains(names)
         self._rec_contact = self._recorded_contact() if self.cfg.support_follows_recording else None
         self._plant = self._plant_setup(names) if self.cfg.plant_gain_bw_per_m > 0 else None
+        if self.cfg.speed_strength and self.cfg.own_need_margin <= 0:
+            raise ValueError("speed_strength needs own_need_margin > 0")
+        self._speed_curve = SpeedCurve()
         if self.cfg.own_need_margin > 0:
             self._raise_to_own_need()
         if self.cfg.strength_test_scale != 1.0:
@@ -348,10 +361,21 @@ class TrackingEnv:
                 self.d = saved
         m.dof_damping[:] = damping
         b, a = butter(2, min(10.0 / (self.ref.rate_hz / 2), 0.99))
-        need = np.abs(filtfilt(b, a, np.array(taus), axis=0))
+        signed = filtfilt(b, a, np.array(taus), axis=0)
+        omega = self.ref.qvel  # unfiltered: 10 Hz would cut the swing's peak speeds
         if self.cfg.own_need_until_s is not None:
-            need = need[: int(self.cfg.own_need_until_s * self.ref.rate_hz) + 1]
-        need = need.max(axis=0)[self.act_dof]
+            last = int(self.cfg.own_need_until_s * self.ref.rate_hz) + 1
+            signed, omega = signed[:last], omega[:last]
+        signed, omega = signed[:, self.act_dof], omega[:, self.act_dof]
+        if self.cfg.speed_strength:
+            self.omega_0 = np.maximum(
+                self.cfg.omega_max_margin * np.abs(omega).max(axis=0), self.cfg.omega_max_floor
+            )
+            m.actuator_ctrlrange[:] = [-self._speed_curve.eccentric_max,
+                                       self._speed_curve.eccentric_max]  # fmt: skip
+            need = strength_for_motion(signed, omega, self.omega_0, self._speed_curve)
+        else:
+            need = np.abs(signed).max(axis=0)
         want = self.cfg.own_need_margin * need
         scale = np.maximum(1.0, want / self.ceiling)
         m.actuator_gear[:, :3] *= scale[:, None]
@@ -408,7 +432,13 @@ class TrackingEnv:
         helper_f = 0.0
         for k in range(self.substeps):
             tau = self._computed_torque(self.time + k * self.m.opt.timestep, offset)
-            self.d.ctrl[:] = np.clip(tau[self.act_dof] / self.ceiling, -1.0, 1.0)
+            if self.cfg.speed_strength:
+                self.d.ctrl[:] = limit_ctrl(
+                    tau[self.act_dof], self.d.qvel[self.act_dof], self.ceiling, self.omega_0,
+                    self._speed_curve,
+                )  # fmt: skip
+            else:
+                self.d.ctrl[:] = np.clip(tau[self.act_dof] / self.ceiling, -1.0, 1.0)
             helper = self._cap_helper(tau[self.root], self.helper_scale)
             helper_f += np.linalg.norm(helper[:3]) / self.substeps
             self.d.qfrc_applied[:] = 0.0
