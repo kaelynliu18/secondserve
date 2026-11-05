@@ -2,10 +2,10 @@
   "row": 9,
   "metric": "racket-head speed at contact, error",
   "dataset": "bath:2",
-  "value": -3.178963118658562,
+  "value": -6.950795757363104,
   "unit": "%",
-  "commit": "b6bd1d5",
+  "commit": "438984d",
   "dirty": false,
-  "date": "2026-10-28",
-  "notes": "direct optimisation (decision 016), no helper, run bath_2_upper15_d022, code b6bd1d5 (grounded target, smooth_weight 0.0003, upper_weight 1.5, pelvis_weight 3); sim 25.4 vs ref 26.2 m/s; ball off the strings (analytic, e_A 0.4, not radar-checked) 27.8 vs 30.4 m/s"
+  "date": "2026-11-04",
+  "notes": "direct optimisation (decision 016), no helper, run bath_2_upper15_speed, code 438984d (grounded target, smooth_weight 0.0003, upper_weight 1.5, pelvis_weight 3); sim 24.4 vs ref 26.2 m/s; ball off the strings (analytic, e_A 0.4, not radar-checked) 26.9 vs 30.4 m/s"
 }

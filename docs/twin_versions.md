@@ -211,3 +211,21 @@ Twin vs video 14.5-23.2 px on all 13: serve 6 30.4 -> 20.1, drive arm on 12 and 
 17-19 px. Speed order vs SwingVision still not reproduced (rho -0.27, first serves -0.44); kept
 for the record only, not as proof. The 3D fit's wrist and forearm twist often sit at their
 limits (poorly seen at 30 fps from behind).
+
+## Strength that fades with joint speed (decision 023, commit 438984d)
+
+Same lab recipe as `upper15_d022` plus `speed_strength=true` (`bath_N_upper15_speed`), scoreboard
+rows 8-9. All 5 finish with no falls. Ball: analytic, not radar-checked.
+
+| Serve | Joint error (constant -> fading) | Racket speed error | Ball vs recorded racket's ball |
+| --- | --- | --- | --- |
+| 39 | 5.62 -> 5.96 deg | +4.9 -> -1.6% | +3.0 -> -9.9% |
+| 2 | 4.74 -> 5.27 deg | -3.2 -> -7.0% | -8.6 -> -11.5% |
+| 45 | 5.17 -> 5.22 deg | -6.1 -> -5.4% | -8.6 -> -6.7% |
+| 93 | 5.48 -> 5.72 deg | +1.8 -> +2.8% | -2.9 -> +3.9% |
+| 108 | 5.00 -> 5.69 deg | +1.9 -> -0.7% | -4.2 -> -6.2% |
+
+Joint error worse on all 5 (mean 5.20 -> 5.58 deg), mostly in the last third. Racket speed error
+about the same (mean |error| 3.6 -> 3.5%), and now mostly low instead of evenly spread. Ball error
+worse (5.5 -> 7.7%). The small cost of a stricter body. Whether the limit binds near contact was
+not measured, and the player's twins are not re-run yet.
