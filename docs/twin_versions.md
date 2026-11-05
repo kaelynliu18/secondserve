@@ -229,3 +229,39 @@ Joint error worse on all 5 (mean 5.20 -> 5.58 deg), mostly in the last third. Ra
 about the same (mean |error| 3.6 -> 3.5%), and now mostly low instead of evenly spread. Ball error
 worse (5.5 -> 7.7%). The small cost of a stricter body. Whether the limit binds near contact was
 not measured, and the player's twins are not re-run yet.
+
+## What-if known-answer test, stiff limits, five seeds (2026-11-05, commit 9f3ef57)
+
+Lab serve 39, anatomical body, strength exactly the serve's need with fading, optimiser cannot
+act on the grip, speed weight 0.02, contact -1.0 s to +0.1 s. Recording 30.93 m/s. All 15 finish.
+
+| Arm | Racket speed at contact, m/s (mean, SD) | Change vs control | Joint error, deg |
+| --- | --- | --- | --- |
+| Control | 30.20, 0.96 | | 7.07 to 7.39 |
+| Knee dip halved | 30.39, 0.97 | +0.19 (SE 0.61), +0.6% | 8.20 to 8.83 |
+| Wrist held between start and contact angles | 31.53, 0.52 | +1.34 (SE 0.49), +4.4% | 7.45 to 7.68 |
+
+**Failed.** Passing needed both levers to lower speed by more than the noise. Limits held on the
+one seed of each lever checked: within 0.6 deg on the knees and 2 deg on the wrist. Held-out serves
+not run. Girard et al. 2007 report restricted knees lower ball speed (p < 0.001; abstract only,
+effect size not read), so the knee result disagrees with measurement. No study of a restricted
+wrist was found, and the wrist lever still allows 27 deg of the recorded snap, so that known answer
+is weaker.
+
+Mean contribution to racket speed along its direction at contact, m/s:
+
+| Group | Control | Knee | Wrist |
+| --- | --- | --- | --- |
+| Root | 3.5 | 3.1 | 3.3 |
+| Trunk | 1.8 | 0.7 | 0.4 |
+| Shoulder | 7.9 | 8.8 | 8.3 |
+| Elbow | 4.2 | 4.8 | 8.0 |
+| Wrist | 12.6 | 11.0 | 8.1 |
+| Grip | 0.3 | 2.1 | 3.4 |
+
+Reading, not yet tested: root and trunk do lose speed under the knee lever, as they should, and
+other joints replace it. The grip is the clearest case: it gains 1.8 and 3.1 m/s although the
+optimiser cannot act on it (recording 0.3). A contribution is not a counterfactual, so removing it
+does not predict the speed with the grip held. Also unresolved: right knee strength 566 N m,
+8 N m/kg; pelvis still dips to 0.833 m under the knee lever (control 0.785, recording 0.764). The
+twin also reaches its speed differently from the recording: shoulder_z 8.8 vs 12.6 m/s.
