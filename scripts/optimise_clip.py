@@ -36,17 +36,26 @@ from secondserve.sim.clips import ground_reference  # noqa: E402
 from secondserve.sim.env import EnvConfig, TrackingEnv  # noqa: E402
 from secondserve.sim.hit import racket_at_contact  # noqa: E402
 from secondserve.sim.optim import OptimConfig, fine_replay, optimise_clip  # noqa: E402
+from secondserve.whatif.levers import apply_lever  # noqa: E402
 
 CHAIN = ("pelvis", "thorax", "{s}_upper_arm", "{s}_forearm", "{s}_hand")
 
 
-def build_env(clip_spec: str, ground_ref: bool, env_kw: dict, seed: int) -> TrackingEnv:
+def build_env(
+    clip_spec: str, ground_ref: bool, env_kw: dict, seed: int, lever: str = "",
+    lever_start_s: float = 0.0,
+) -> TrackingEnv:  # fmt: skip
     """The tracking environment for a clip spec; module-level so worker processes can
-    rebuild it (see OptimConfig.workers)."""
+    rebuild it (see OptimConfig.workers). A `lever` (`whatif.levers`) goes on after strength
+    is set, measured from `lever_start_s`."""
     clip = load_clip(clip_spec)
     if ground_ref:  # tracking target only; the joint angles are the recording's
         clip = replace(clip, ref=ground_reference(clip.sim, clip.ref))
-    return TrackingEnv(clip.sim, clip.ref, clip.end_points, config=EnvConfig(**env_kw), seed=seed)
+    env = TrackingEnv(clip.sim, clip.ref, clip.end_points, config=EnvConfig(**env_kw), seed=seed)
+    if lever:
+        start = int(round(lever_start_s * clip.ref.rate_hz))
+        apply_lever(env.m, clip.ref.qpos, lever, start, clip.contact_frame)
+    return env
 
 
 def contact_states(env, clip, res: dict, knots: int) -> dict | None:
@@ -163,6 +172,13 @@ def main() -> None:
         help="per m^2 of upper-body position error relative to the pelvis",
     )
     p.add_argument("--pelvis-weight", type=float, default=10.0)
+    p.add_argument("--speed-weight", type=float, default=0.0,
+                   help="reward racket speed at contact (decision 023)")  # fmt: skip
+    p.add_argument("--lever", default="", help="whatif.levers spec, e.g. knee:0.5 or wrist")
+    p.add_argument("--from-contact", type=float, default=None,
+                   help="start this many seconds before contact (overrides --start)")  # fmt: skip
+    p.add_argument("--to-contact", type=float, default=None,
+                   help="end this many seconds after contact (overrides --end)")  # fmt: skip
     p.add_argument(
         "--ground-ref",
         action="store_true",
@@ -177,19 +193,31 @@ def main() -> None:
     clip = load_clip(a.clip)
     if a.ground_ref:  # tracking target only; the joint angles are the recording's
         clip = replace(clip, ref=ground_reference(clip.sim, clip.ref))
-    env = TrackingEnv(clip.sim, clip.ref, clip.end_points, config=EnvConfig(**env_kw), seed=a.seed)
-    assert env.helper_scale == 0.0
     T = clip.ref.duration
+    tc = clip.contact_frame / clip.ref.rate_hz
+    if a.from_contact is not None:
+        a.start = (tc - a.from_contact) / T
+    if a.to_contact is not None:
+        a.end = (tc + a.to_contact) / T
+    lever_start = a.start * T
+    env = build_env(a.clip, a.ground_ref, env_kw, a.seed, a.lever, lever_start)
+    assert env.helper_scale == 0.0
     t_start, t_end = a.start * T, min(a.end * T, T - env.ctrl_dt)
+    speed_ref = 1.0
+    if a.speed_weight:
+        speed_ref = float(np.linalg.norm(racket_at_contact(
+            clip.sim, clip.ref.qpos, np.arange(len(clip.ref.qpos)) / clip.ref.rate_hz, tc,
+            *clip.racket_head).velocity))  # fmt: skip
     cfg = OptimConfig(window_s=a.window, step_s=a.step, knots=a.knots, pop=a.pop, gens=a.gens,
                       seed=a.seed, vel_weight=a.vel_weight, foot_weight=a.foot_weight,
                       smooth_weight=a.smooth_weight, slip_weight=a.slip_weight,
                       sole_weight=a.sole_weight, pelvis_weight=a.pelvis_weight,
                       pelvis_rot_weight=a.pelvis_rot_weight, upper_weight=a.upper_weight,
-                      workers=a.workers)  # fmt: skip
+                      speed_weight=a.speed_weight, contact_t=tc if a.speed_weight else None,
+                      speed_ref=speed_ref, workers=a.workers)  # fmt: skip
     out = Path("runs/optim") / (a.clip.replace(":", "_") + (f"_{a.tag}" if a.tag else ""))
     out.mkdir(parents=True, exist_ok=True)
-    make_env = partial(build_env, a.clip, a.ground_ref, env_kw, a.seed)
+    make_env = partial(build_env, a.clip, a.ground_ref, env_kw, a.seed, a.lever, lever_start)
     res = optimise_clip(env, cfg, t_start, t_end, log=lambda s: print(s, flush=True),
                         make_env=make_env)  # fmt: skip
     # Save the rollout first, so a failure in the contact replay below cannot lose the run.
@@ -204,6 +232,7 @@ def main() -> None:
     windows = [{k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in w.items()}
                for w in res["windows"]]  # fmt: skip
     meta = {"clip": a.clip, "ground_ref": a.ground_ref, "env": env_kw, "optim": asdict(cfg),
+            "lever": a.lever,
             "start": a.start, "end": a.end,
             "commit": commit, "dirty": dirty, "summary": summary,
             "windows": windows}  # fmt: skip

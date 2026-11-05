@@ -59,6 +59,11 @@ class OptimConfig:
     # wrist: the one-camera twin under-copied the trunk tilt by 8-20 deg in the drive and its
     # hitting hand ended about 30 cm off the video (2026-10-19).
     upper_weight: float = 0.0
+    # What-ifs (decision 023): reward racket-head speed at contact, as a share of `speed_ref`
+    # (m/s), in any window that reaches `contact_t` (s). 0.01 is worth 0.01 rad^2 of joints.
+    speed_weight: float = 0.0
+    contact_t: float | None = None
+    speed_ref: float = 1.0
     workers: int = 1  # processes evaluating a generation's candidates in parallel
 
 
@@ -145,13 +150,15 @@ def upper_mse(xpos: np.ndarray, xpos_ref: np.ndarray, ids: list[int], pelvis: in
 
 def rollout(
     env: TrackingEnv, t0: float, q0: np.ndarray, v0: np.ndarray, acts: np.ndarray,
+    racket_speed: bool = False,
 ) -> dict:  # fmt: skip
     """Run `acts` from state (q0, v0) at t0. Returns times, qpos, qvel (one row per control
     step completed), per-step joint MSE (rad^2), pelvis error (m), joint-velocity MSE
     ((rad/s)^2), mean squared foot position error (m^2), squared horizontal foot speed summed
     over the feet the recording has planted ((m/s)^2), squared hover (m^2) summed over the
     sole spheres the recording has on the floor, mean squared upper-body position error
-    relative to the pelvis (m^2; UPPER_BODIES that exist), and whether it fell."""
+    relative to the pelvis (m^2; UPPER_BODIES that exist), and whether it fell. With
+    `racket_speed`, also the racket head's speed per step (m/s; "racket_head" end point)."""
     set_state(env, t0, q0, v0)
     ts, qs, vs, jerr, perr, verr, ferr, slip, rerr = [], [], [], [], [], [], [], [], []
     feet = [env.m.body(b).id for b in ("l_foot", "r_foot")]
@@ -166,6 +173,11 @@ def rollout(
              and env.m.geom_type[g] == mujoco.mjtGeom.mjGEOM_SPHERE]  # fmt: skip
     rad = env.m.geom_size[soles, 0]
     hover = []
+    speeds = []
+    if racket_speed:
+        head_body, head_local = env.end_points["racket_head"]
+        head = env.m.body(head_body).id
+        jacp = np.zeros((3, env.m.nv))
     fell = False
     for a in acts:
         _, _, done, info = env.step(a)
@@ -176,6 +188,10 @@ def rollout(
         e = np.zeros(env.m.nv)
         mujoco.mj_differentiatePos(env.m, e, 1.0, env.d.qpos, q_r)
         ts.append(env.time)
+        if racket_speed:
+            point = env.d.xpos[head] + env.d.xmat[head].reshape(3, 3) @ head_local
+            mujoco.mj_jac(env.m, env.d, jacp, None, point, head)
+            speeds.append(float(np.linalg.norm(jacp @ env.d.qvel)))
         qs.append(env.d.qpos.copy())
         vs.append(env.d.qvel.copy())
         jerr.append(float(np.mean(e[env.joint_dofs] ** 2)))
@@ -206,7 +222,7 @@ def rollout(
             "joint_mse": np.array(jerr), "pelvis_err": np.array(perr),
             "vel_mse": np.array(verr), "foot_mse": np.array(ferr), "slip": np.array(slip),
             "hover": np.array(hover), "pelvis_rot": np.array(rerr), "upper_mse": np.array(uerr),
-            "fell": fell}  # fmt: skip
+            "racket_speed": np.array(speeds), "fell": fell}  # fmt: skip
 
 
 def fine_replay(
@@ -249,6 +265,10 @@ def window_cost(
         track += cfg.upper_weight * np.mean(out["upper_mse"])
     if cfg.smooth_weight and acts is not None and len(acts) > 1:
         track += cfg.smooth_weight * np.mean((np.diff(acts, axis=0) / ctrl_dt) ** 2)
+    if cfg.speed_weight:
+        near = np.abs(out["t"] - cfg.contact_t) <= 1.5 * ctrl_dt
+        if near.any():
+            track -= cfg.speed_weight * out["racket_speed"][near].max() / cfg.speed_ref
     return float(track + cfg.fall_weight * (1.0 - done) ** 2)
 
 
@@ -264,7 +284,8 @@ def _worker_cost(args: tuple) -> float:
     x, t0, q0, v0, n_steps, cfg = args
     env = _WORKER_ENV
     acts = actions(x, env.n_act, cfg.knots, n_steps)
-    return window_cost(rollout(env, t0, q0, v0, acts), n_steps, cfg, acts, env.ctrl_dt)
+    out = rollout(env, t0, q0, v0, acts, cfg.speed_weight > 0)
+    return window_cost(out, n_steps, cfg, acts, env.ctrl_dt)
 
 
 def optimise_clip(
@@ -301,7 +322,8 @@ def _optimise(
 
         def f(x: np.ndarray, t0=t0, q0=q0, v0=v0, n_steps=n_steps) -> float:
             acts = actions(x, env.n_act, cfg.knots, n_steps)
-            return window_cost(rollout(env, t0, q0, v0, acts), n_steps, cfg, acts, env.ctrl_dt)
+            out = rollout(env, t0, q0, v0, acts, cfg.speed_weight > 0)
+            return window_cost(out, n_steps, cfg, acts, env.ctrl_dt)
 
         batch = None
         if pool is not None:
