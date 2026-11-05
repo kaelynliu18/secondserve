@@ -354,3 +354,15 @@ def test_foot_plant_presses_hovering_soles_down_with_leg_torques_only() -> None:
     env.d.qpos[2] = q[2] - 0.01  # soles pressed into the floor: nothing to do
     mujoco.mj_forward(env.m, env.d)
     assert np.abs(env._plant_torque(0.0)).max() == 0.0
+
+
+def test_frozen_dofs_ignore_the_action() -> None:
+    def final(action: float, keys: tuple[str, ...]) -> np.ndarray:
+        env = _env(config=EnvConfig(frozen_action_keys=keys))
+        env.reset(start_frame=0)
+        for _ in range(3):
+            env.step(np.full(env.n_act, action))
+        return env.d.qpos.copy()
+
+    np.testing.assert_array_equal(final(1.0, ("",)), final(0.0, ("",)))
+    assert not np.array_equal(final(1.0, ()), final(0.0, ()))

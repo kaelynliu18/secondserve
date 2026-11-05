@@ -107,6 +107,16 @@ class EnvConfig:
     speed_strength: bool = False
     omega_max_margin: float = 2.0
     omega_max_floor: float = 40.0
+    # What-ifs: strength is exactly own_need_margin x the recording's need, at least
+    # strength_floor N m/kg, instead of never below the placeholder ceilings. Those floors
+    # gave the wrist 1.2 N m/kg (about 80 N m), far above its need, which a speed reward spends
+    # (Bath 39, 2026-11-04, decision 023).
+    strength_from_need: bool = False
+    strength_floor: float = 0.1
+    # Dofs (name contains any key) the optimiser's offsets cannot move: they keep following the
+    # recording. The grip is a racket held in the hand, not a muscle; with offsets a speed reward
+    # spun it for 6 of its 10.6 m/s gain (Bath 39, 2026-11-04).
+    frozen_action_keys: tuple[str, ...] = ()
     # Diagnostic only, not a strength model: multiply the ceilings of the dofs whose names
     # contain any of `strength_test_keys` (all dofs when empty) by `strength_test_scale`,
     # after `own_need_margin`. Stance stiffness is left as it was, so only strength changes.
@@ -165,6 +175,8 @@ class TrackingEnv:
         names = dof_names(model)
         self.root = np.array([n.startswith("root_") for n in names])
         self.joint_dofs = np.where(~self.root)[0]
+        keys = self.cfg.frozen_action_keys
+        self._frozen = np.array([any(k in n for k in keys) for n in names], dtype=bool)
         self.act_dof = np.array([names.index(model.actuator(i).name) for i in range(model.nu)])
         self.ceiling = np.array([np.abs(model.actuator_gear[i, :3]).max() for i in range(model.nu)])
         self.substeps = max(1, round(1.0 / (self.cfg.control_hz * model.opt.timestep)))
@@ -377,7 +389,10 @@ class TrackingEnv:
         else:
             need = np.abs(signed).max(axis=0)
         want = self.cfg.own_need_margin * need
-        scale = np.maximum(1.0, want / self.ceiling)
+        if self.cfg.strength_from_need:
+            scale = np.maximum(want, self.cfg.strength_floor * self.mass) / self.ceiling
+        else:
+            scale = np.maximum(1.0, want / self.ceiling)
         m.actuator_gear[:, :3] *= scale[:, None]
         self.ceiling = self.ceiling * scale
         if len(self._stiff):  # stiffness is kappa x ceiling: keep that ratio
@@ -427,6 +442,7 @@ class TrackingEnv:
         a = np.clip(action, -1.0, 1.0)
         offset = np.zeros(self.m.nv)
         offset[self.joint_dofs] = self.cfg.action_scale * a
+        offset[self._frozen] = 0.0
         t_next = self.time + self.ctrl_dt
         bad_before = self._bad_count()
         helper_f = 0.0
