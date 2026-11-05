@@ -15,9 +15,14 @@ from __future__ import annotations
 import mujoco
 import numpy as np
 
+# Joint-limit stiffness of a lever: time constant (s), damping ratio. MuJoCo's default (0.02) is
+# soft enough that a swinging wrist went 20 degrees through its limit (Bath 39, 2026-11-04).
+STIFF_LIMIT = (0.004, 1.0)
+
 
 def _hinge(m: mujoco.MjModel, name: str) -> tuple[int, int]:
     j = m.joint(name)
+    m.jnt_solref[j.id] = STIFF_LIMIT
     return j.id, int(j.qposadr[0])
 
 

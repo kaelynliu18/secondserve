@@ -63,6 +63,25 @@ def test_wrist_lever_keeps_the_wrist_between_start_and_contact() -> None:
     np.testing.assert_allclose(m.jnt_range[m.joint("r_wrist_y").id], [-0.5, 0.1])
 
 
+def test_lever_limit_stops_a_driven_joint() -> None:
+    xml = """<mujoco><compiler angle="radian"/><option timestep="0.00111" gravity="0 0 0"/>
+    <worldbody><body><joint name="r_wrist_y" type="hinge" axis="0 1 0" limited="true"
+    range="-3 3"/><joint name="r_wrist_x" type="hinge" axis="1 0 0" limited="true" range="-3 3"/>
+    <inertial pos="0 0 0" mass="1" diaginertia=".01 .01 .01"/></body></worldbody>
+    <actuator><motor joint="r_wrist_y" gear="5"/></actuator></mujoco>"""
+    m = mujoco.MjModel.from_xml_string(xml)
+    q = np.zeros((3, 2))
+    q[2, 0] = 0.5
+    apply_lever(m, q, "wrist", start_frame=0, contact_frame=2)
+    d = mujoco.MjData(m)
+    peak = 0.0
+    for _ in range(900):
+        d.ctrl[0] = 1.0
+        mujoco.mj_step(m, d)
+        peak = max(peak, d.qpos[0])
+    assert peak < 0.5 + np.radians(3.0)
+
+
 def test_unknown_lever_is_refused() -> None:
     with pytest.raises(ValueError):
         apply_lever(_model(), np.zeros((2, 4)), "toss", 0, 1)
