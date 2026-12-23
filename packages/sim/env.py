@@ -184,7 +184,7 @@ class TrackingEnv:
         names = dof_names(model)
         self.root = np.array([n.startswith("root_") for n in names])
         self.joint_dofs = np.where(~self.root)[0]
-        keys = self.cfg.frozen_action_keys + self.cfg.firm_keys
+        keys = tuple(self.cfg.frozen_action_keys) + tuple(self.cfg.firm_keys)
         self._frozen = np.array([any(k in n for k in keys) for n in names], dtype=bool)
         fk = self.cfg.firm_keys
         self._firm = np.array(

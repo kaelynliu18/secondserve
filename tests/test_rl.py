@@ -390,3 +390,9 @@ def test_firm_dofs_follow_the_recording_more_closely() -> None:
     frozen = tracking_error(EnvConfig(frozen_action_keys=("",), **held))
     firm = tracking_error(EnvConfig(firm_keys=("",), **held))
     assert firm < 0.5 * frozen
+
+
+def test_key_lists_from_the_command_line_work() -> None:
+    # --env passes JSON, so key fields arrive as lists, not tuples
+    env = _env(config=EnvConfig(frozen_action_keys=["l_"], firm_keys=["r_"]))
+    assert env._frozen.any() and env._firm.any()
