@@ -26,9 +26,8 @@ from scipy.signal import butter, filtfilt
 from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, str(Path(__file__).parent))
-from train_tracker import load_clip  # noqa: E402
-
 from secondserve.kinematics.cameras import Camera, look_at, triangulate  # noqa: E402
+from secondserve.sim.clips import load_clip  # noqa: E402
 
 JOINTS = [
     "pelvis", "thorax", "head", "r_upper_arm", "r_forearm", "r_hand", "l_upper_arm",

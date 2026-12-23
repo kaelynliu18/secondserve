@@ -33,8 +33,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parent))
-from train_tracker import load_clip  # noqa: E402
-
 from secondserve.capture.calibration import calibrate_from_body, height_lengths  # noqa: E402
 from secondserve.kinematics.cameras import look_at  # noqa: E402
 from secondserve.kinematics.multiview import (  # noqa: E402
@@ -48,6 +46,7 @@ from secondserve.kinematics.multiview import (  # noqa: E402
     project_all,
 )
 from secondserve.paths import MEDIA_DIR  # noqa: E402
+from secondserve.sim.clips import load_clip  # noqa: E402
 
 FPS = 240.0
 

@@ -20,8 +20,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 from research_metrics import joints  # noqa: E402
-from train_tracker import load_clip, make_env  # noqa: E402
 
+from secondserve.sim.clips import load_clip, make_env  # noqa: E402
 from secondserve.sim.hit import racket_at_contact  # noqa: E402
 
 

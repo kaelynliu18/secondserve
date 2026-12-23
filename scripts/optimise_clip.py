@@ -27,13 +27,18 @@ import mujoco
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from train_tracker import load_clip, parse_env  # noqa: E402
-
 from secondserve.paths import MEDIA_DIR  # noqa: E402
 from secondserve.plots import animate_stick  # noqa: E402
 from secondserve.results import git_state  # noqa: E402
-from secondserve.sim.clips import ground_reference  # noqa: E402
-from secondserve.sim.env import EnvConfig, TrackingEnv  # noqa: E402
+from secondserve.sim.clips import (
+    ground_reference,  # noqa: E402
+    load_clip,  # noqa: E402
+)
+from secondserve.sim.env import (  # noqa: E402
+    EnvConfig,
+    TrackingEnv,
+    parse_env,  # noqa: E402
+)
 from secondserve.sim.hit import racket_at_contact  # noqa: E402
 from secondserve.sim.optim import OptimConfig, fine_replay, optimise_clip  # noqa: E402
 from secondserve.whatif.levers import apply_lever  # noqa: E402

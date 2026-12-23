@@ -25,6 +25,7 @@ World frame, metres, seconds, radians.
 from __future__ import annotations
 
 import copy
+import json
 from dataclasses import dataclass, field
 
 import mujoco
@@ -637,3 +638,18 @@ class TrackingEnv:
             up, lin, ang, d.qpos[7:], d.qvel[self.joint_dofs], err[self.joint_dofs], root_err,
             err[3:6],  # root rotation error, already in the pelvis frame
         ]).astype(np.float32)  # fmt: skip
+
+
+def parse_env(items: list[str]) -> dict:
+    """`key=value` pairs -> EnvConfig overrides; values parsed as JSON (true, 2.0, ...),
+    and `root_bandwidth_hz=2` becomes root_bandwidth = 2 pi x 2 rad/s."""
+    out = {}
+    for item in items:
+        key, val = item.split("=", 1)
+        v = json.loads(val)
+        if key == "root_bandwidth_hz":
+            key, v = "root_bandwidth", 2 * np.pi * v
+        if key not in EnvConfig.__dataclass_fields__:
+            raise SystemExit(f"unknown EnvConfig field {key!r}")
+        out[key] = v
+    return out

@@ -24,8 +24,6 @@ import mujoco
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from train_tracker import load_clip  # noqa: E402
-
 from secondserve.mesh import (  # noqa: E402
     MATCH,
     SMPLX_DIR,
@@ -37,6 +35,7 @@ from secondserve.mesh import (  # noqa: E402
 )
 from secondserve.paths import MEDIA_DIR  # noqa: E402
 from secondserve.render import render_frames, render_mesh_frames, save_gif  # noqa: E402
+from secondserve.sim.clips import load_clip  # noqa: E402
 
 
 def mesh_frames(clip, q, ghost, racket, size, clothes=False):

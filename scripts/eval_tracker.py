@@ -21,9 +21,10 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).parent))
-from train_tracker import evaluate, load_clip  # noqa: E402
+from train_tracker import evaluate  # noqa: E402
 
 from secondserve.results import write_result  # noqa: E402
+from secondserve.sim.clips import load_clip  # noqa: E402
 from secondserve.sim.env import EnvConfig, TrackingEnv  # noqa: E402
 from secondserve.sim.ppo import ActorCritic, PPOConfig, RunningNorm  # noqa: E402
 

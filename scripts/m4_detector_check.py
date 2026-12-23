@@ -22,13 +22,12 @@ import mujoco
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from train_tracker import load_clip  # noqa: E402
-
 from secondserve.kinematics.cameras import Camera, look_at  # noqa: E402
 from secondserve.mesh import J, Smplx, calibrate, retarget  # noqa: E402
 from secondserve.paths import MEDIA_DIR  # noqa: E402
 from secondserve.perception.keypoints2d import WholeBodyDetector  # noqa: E402
 from secondserve.render import _set_mesh_vertices, _vertex_normals, mesh_scene_model  # noqa: E402
+from secondserve.sim.clips import load_clip  # noqa: E402
 
 # Our keypoint name -> SMPL-X joint used as truth.
 TRUTH = {f"{s}_{n}": J[f"{s}_{j}"] for s in "lr" for n, j in (

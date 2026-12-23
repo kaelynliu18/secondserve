@@ -40,7 +40,6 @@ from m4_synthetic_fit import (  # noqa: E402
     planted_feet,
     serve_prior,
 )
-from train_tracker import load_clip  # noqa: E402
 
 from secondserve.capture.video import iter_frames  # noqa: E402
 from secondserve.kinematics.cameras import Camera  # noqa: E402
@@ -53,6 +52,7 @@ from secondserve.kinematics.multiview import (  # noqa: E402
 )
 from secondserve.paths import MEDIA_DIR  # noqa: E402
 from secondserve.perception.keypoints2d import WHOLEBODY, WholeBodyDetector  # noqa: E402
+from secondserve.sim.clips import load_clip  # noqa: E402
 
 BEFORE_S, AFTER_S = 1.5, 0.8
 MIN_SCORE = 1.0  # rtmlib keypoint confidence below this counts as not seen

@@ -10,6 +10,7 @@ import numpy as np
 
 from secondserve.athlete.build import bath_defaults, fit_bath_body, fit_driveline_body
 from secondserve.datasets import bath, driveline
+from secondserve.sim.env import EnvConfig, TrackingEnv
 from secondserve.sim.inverse_dynamics import lowpass
 from secondserve.sim.tracking import (
     Reference,
@@ -364,3 +365,34 @@ def driveline_clip(
     release = int(round(ev.BR_time * p.rate_hz))
     return Clip(f"driveline_{session_pitch}", sim, body.model, ref, end_points,
                 (hand, seg[hand].end), release, p.mass_kg)  # fmt: skip
+
+
+def load_clip(spec: str) -> Clip:
+    """`bath:39`, `driveline:1031_2`; optional fields pick the sole and its contact
+    dimension, and the sole calibration (`extremes` or `standing`, see `foot_contacts`), e.g.
+    `bath:39:box:4` or `driveline:1031_2:spheres:3:standing` (defaults: spheres, 3, extremes).
+    A trailing `:anat` builds the body with anatomical limb joints (decision 019), e.g.
+    `bath:39:anat`. A field `h1.626` scales a Bath body and motion to that standing height
+    in metres (a first personal body for a filmed player), e.g. `bath:39:anat:h1.626`."""
+    if spec.startswith("real:"):  # real:<npz from fit_real_serve.py>[:m56.7][:s0.2]
+        path, *opts = spec[5:].split(":")
+        num = {o[0]: float(o[1:]) for o in opts if o[:1] in "ms" and o[1:2].isdigit()}
+        return real_clip(path, mass_kg=num.get("m"), strength_after_contact_s=num.get("s"))
+    kind, ident, *rest = spec.split(":")
+    anatomical = "anat" in rest
+    height = next((float(r[1:]) for r in rest if r.startswith("h") and r[1:2].isdigit()), None)
+    rest = [r for r in rest if r != "anat" and not (r.startswith("h") and r[1:2].isdigit())]
+    sole = rest[0] if rest else "spheres"
+    condim = int(rest[1]) if len(rest) > 1 else 3
+    calib = rest[2] if len(rest) > 2 else "extremes"
+    if kind == "bath":
+        return bath_clip(int(ident), sole, condim, calib, anatomical, height)
+    if kind == "driveline":
+        return driveline_clip(ident, sole, condim, calib, anatomical)
+    raise ValueError(f"unknown clip kind {kind!r}")
+
+
+def make_env(seed: int, spec: str, env_kw: dict | None = None) -> TrackingEnv:
+    """A tracking environment for the clip named by `spec` (see load_clip)."""
+    c = load_clip(spec)
+    return TrackingEnv(c.sim, c.ref, c.end_points, config=EnvConfig(**(env_kw or {})), seed=seed)

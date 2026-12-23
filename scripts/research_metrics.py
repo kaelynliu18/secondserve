@@ -20,9 +20,8 @@ import mujoco
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from train_tracker import load_clip  # noqa: E402
-
 from secondserve.kinematics.multiview import joint_angle_error  # noqa: E402
+from secondserve.sim.clips import load_clip  # noqa: E402
 
 
 def joints(m: mujoco.MjModel, q: np.ndarray) -> np.ndarray:
