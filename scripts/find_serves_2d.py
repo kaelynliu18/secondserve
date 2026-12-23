@@ -40,6 +40,9 @@ def shirt_score(img: np.ndarray, uv: np.ndarray, shirt: str) -> float:
     h, s, v = hsv[:, 0], hsv[:, 1] / 255, hsv[:, 2] / 255
     if shirt == "white":
         return float(np.mean(v - s))
+    if shirt == "blue":  # navy to grey-blue tops: blue hue, any saturation, not bright white
+        blue = (h > 90) & (h < 130)
+        return float(np.mean(blue * (0.3 + s) * (1.2 - v)))
     red = (h < 10) | (h > 170)
     return float(np.mean(red * s * v))
 
@@ -49,7 +52,7 @@ def main() -> None:
     p.add_argument("video")
     p.add_argument("out_csv")
     p.add_argument("sheet")
-    p.add_argument("--shirt", choices=("white", "red"), default="white")
+    p.add_argument("--shirt", choices=("white", "red", "blue"), default="white")
     p.add_argument("--every", type=int, default=2, help="analyse every n-th distinct frame")
     a = p.parse_args()
     det = WholeBodyDetector()

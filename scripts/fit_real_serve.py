@@ -58,10 +58,22 @@ BEFORE_S, AFTER_S = 1.5, 0.8
 MIN_SCORE = 1.0  # rtmlib keypoint confidence below this counts as not seen
 
 
-def track(video, t0, t1, top, bottom, shirt):
+def at_baseline(uv: np.ndarray, Hg: np.ndarray) -> bool:
+    """Whether a person's ankles (uv (K>=17, 2) picture pixels, COCO order) stand where a server
+    stands: within 7 m of the centre line and from 4 m behind to 2 m inside the near baseline,
+    through the ground-to-picture homography Hg (3, 3)."""
+    ankle = uv[[15, 16]].mean(0)
+    g = np.linalg.solve(Hg, np.array([ankle[0], ankle[1], 1.0]))
+    x, y = g[:2] / g[2]
+    return abs(x) < 7.0 and -4.0 < y < 2.0
+
+
+def track(video, t0, t1, top, bottom, shirt, Hg=None):
     """(t (N,), uv (N, K, 2) picture pixels, score (N, K), racket (N, 2) box centre in
     picture pixels or NaN) for the player on distinct frames; the racket is the detected box
-    nearest the right wrist, within one body height."""
+    nearest the right wrist, within one body height. With Hg (ground-to-picture homography),
+    only people standing at the near baseline count, so a spectator in the same colour can't
+    be picked."""
     from secondserve.perception.racket import RacketDetector
 
     det = WholeBodyDetector()
@@ -79,6 +91,8 @@ def track(video, t0, t1, top, bottom, shirt):
         if len(kp) == 0:
             continue
         big = [k for k in range(len(kp)) if np.ptp(kp[k][:23, 1]) > 0.08 * f.shape[0]]
+        if Hg is not None:
+            big = [k for k in big if at_baseline(kp[k], Hg)]
         if not big:
             continue
         j = max(big, key=lambda k: shirt_score(f, kp[k][idx], shirt))
@@ -98,8 +112,13 @@ def main() -> None:
     p.add_argument("serves_csv")
     p.add_argument("serve", type=int)
     p.add_argument("--height", type=float, required=True, help="player's height, m")
-    p.add_argument("--shirt", default="white", choices=("white", "red"))
+    p.add_argument("--shirt", default="white", choices=("white", "red", "blue"))
     p.add_argument("--court", default=None, help="court json (default: next to the video)")
+    p.add_argument(
+        "--at-baseline",
+        action="store_true",
+        help="only track people standing at the near baseline (for spectators in the shirt colour)",
+    )
     p.add_argument("--prior-serves", default="1,3,4,5,6,29,50,51,52,53")
     p.add_argument(
         "--prior-weight",
@@ -142,7 +161,9 @@ def main() -> None:
     row = next(r for r in csv.DictReader(open(a.serves_csv)) if int(r["serve"]) == a.serve)
     t0 = float(row["overhead_start_s"]) - BEFORE_S
     t1 = float(row["overhead_end_s"]) + AFTER_S
-    t, uv_all, sc_all, rk_all = track(str(video), max(0.0, t0), t1, top, bottom, a.shirt)
+    t, uv_all, sc_all, rk_all = track(
+        str(video), max(0.0, t0), t1, top, bottom, a.shirt, Hg if a.at_baseline else None
+    )
     # SwingVision playback cuts between rallies: keep the stretch between the cuts around
     # the serve (a sudden jump in where the player is or how big)
     cx, hh = uv_all[:, :23, 0].mean(1), np.ptp(uv_all[:, :23, 1], axis=1)
