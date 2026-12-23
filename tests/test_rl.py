@@ -366,3 +366,27 @@ def test_frozen_dofs_ignore_the_action() -> None:
 
     np.testing.assert_array_equal(final(1.0, ("",)), final(0.0, ("",)))
     assert not np.array_equal(final(1.0, ()), final(0.0, ()))
+
+
+def test_firm_dofs_follow_the_recording_more_closely() -> None:
+    # Pelvis held by an uncapped helper and ceilings that never bind (the toy body is unstable
+    # once they do), so only the feedback differs: firm dofs' faster loop stays nearer the
+    # recording (0.18 vs 0.44 deg mean on this toy, 2026-12-23).
+    def tracking_error(cfg: EnvConfig) -> float:
+        env = _env(config=cfg, ceiling=1e4)
+        env.reset(start_frame=0)
+        env.helper_scale = 1.0
+        err = []
+        for _ in range(20):
+            _, _, done, info = env.step(np.zeros(env.n_act))
+            assert not done and not info.get("unstable")
+            q_ref, _ = env._ref_state(env.time)
+            e = np.zeros(env.m.nv)
+            mujoco.mj_differentiatePos(env.m, e, 1.0, env.d.qpos, q_ref)
+            err.append(np.abs(e[env.act_dof]).mean())
+        return float(np.mean(err))
+
+    held = dict(helper_force_cap_bw=1e3, helper_torque_cap_bw_m=1e3, ground_support=False)
+    frozen = tracking_error(EnvConfig(frozen_action_keys=("",), **held))
+    firm = tracking_error(EnvConfig(firm_keys=("",), **held))
+    assert firm < 0.5 * frozen
