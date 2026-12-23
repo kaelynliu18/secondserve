@@ -456,14 +456,14 @@ def main() -> None:
             raise SystemExit("--result records the one-phone-behind test only")
         from secondserve.results import write_result
 
-        err = {k: sf[k] - st[k] for k in sf}
+        diff = {k: sf[k] - st[k] for k in sf}
         note = (
             f"one virtual 1080p phone behind and above the server (SwingVision spot), "
             f"{a.fps:.0f} fps, {a.px:g} px noise, {a.outliers * 100:g}% wild detections; "
             f"whole-serve fit, floor {a.floor:g} px/m, serve prior {a.serve_prior:g} px/rad "
             f"(serves {a.prior_serves}), physics {a.physics:g}, start from the prior; best case: "
-            f"true camera and limb lengths; trunk turn {err['trunk_turn_range_deg']:+.1f} deg, "
-            f"deepest knee {err['deepest_knee_bend_deg']:+.1f} deg (decision 021)"
+            f"true camera and limb lengths; trunk turn {diff['trunk_turn_range_deg']:+.1f} deg, "
+            f"deepest knee {diff['deepest_knee_bend_deg']:+.1f} deg (decision 021)"
         )
         write_result(1, "MPJPE, one phone behind", a.clip, mpjpe, "mm", notes=note)
     print(
