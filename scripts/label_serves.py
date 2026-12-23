@@ -1,10 +1,12 @@
 """Local labelling page for a session's serves: one clip per serve (from 1.5 s before the
 overhead to 3 s after, so SwingVision's speed readout and bounce dot are in it), buttons and
-keys for in/out and first/second serve, a notes box. Every change is written straight into
+keys for side, first/second serve, serve type, aim (T, body, wide), result and miss direction,
+and a notes box. Every change is written straight into
 the serves CSV. Runs on this machine only (the footage is the player's own).
 
 Usage: uv run python scripts/label_serves.py data/sessions/swingvision/serves_kaelyn_day2.csv \
     "data/sessions/swingvision/Screen Recording 2026-10-18 at 3.59.02 PM.mov"
+A second session needs its own clips folder and port: --clips DIR --port 8766.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from pathlib import Path
 
 import av
 
-LABELS = ("in_out", "first_second", "notes")
+LABELS = ("side", "first_second", "serve_type", "aim", "in_out", "miss", "notes")
 BEFORE_S, AFTER_S, WIDTH = 1.5, 3.0, 1280
 
 
@@ -67,17 +69,30 @@ input{font:inherit;flex:1;padding:6px;background:#222;color:#eee;border:1px soli
 <video id="v" controls loop muted playsinline></video>
 <div class="row">Speed: <button data-r="0.25">0.25x</button><button data-r="0.5">0.5x</button>
 <button data-r="1">1x</button><span class="k">space play/pause, , . step a frame</span></div>
-<div class="row">Result: <button data-f="in_out" data-v="in">In (i)</button>
-<button data-f="in_out" data-v="out">Out (o)</button>
-<button data-f="in_out" data-v="net">Net (n)</button></div>
+<div class="row">Side: <button data-f="side" data-v="deuce">Deuce (d)</button>
+<button data-f="side" data-v="ad">Ad (a)</button></div>
 <div class="row">Serve: <button data-f="first_second" data-v="1">First (1)</button>
 <button data-f="first_second" data-v="2">Second (2)</button></div>
+<div class="row">Type: <button data-f="serve_type" data-v="flat">Flat (f)</button>
+<button data-f="serve_type" data-v="slice">Slice (s)</button>
+<button data-f="serve_type" data-v="kick">Kick (c)</button></div>
+<div class="row">Aimed at: <button data-f="aim" data-v="t">T (t)</button>
+<button data-f="aim" data-v="body">Body (b)</button>
+<button data-f="aim" data-v="wide">Wide (w)</button></div>
+<div class="row">Result: <button data-f="in_out" data-v="in">In (i)</button>
+<button data-f="in_out" data-v="out">Out (o)</button>
+<button data-f="in_out" data-v="net">Net (n)</button>
+<button data-f="in_out" data-v="let">Let (l)</button></div>
+<div class="row">If out, missed: <button data-f="miss" data-v="long">Long (g)</button>
+<button data-f="miss" data-v="wide">Wide (e)</button>
+<button data-f="miss" data-v="long-wide">Long and wide</button></div>
 <div class="row">Notes: <input id="notes" placeholder="anything else (Enter to save)"></div>
 <div class="k">Up/down or j/k: previous/next serve. Changes save to the CSV straight away.</div>
 </div><script>
 let rows=[],cur=0,rate=0.5;const v=document.getElementById('v');
 async function load(){rows=await (await fetch('/rows')).json();show(0)}
-function done(r){return r.in_out&&r.first_second}
+function done(r){return r.side&&r.first_second&&r.serve_type&&r.aim&&r.in_out&&
+ (r.in_out!='out'||r.miss)}
 function list(){document.getElementById('list').innerHTML=rows.map((r,i)=>
  `<div class="${i==cur?'cur':''} ${done(r)?'done':''}" onclick="show(${i})">Serve ${r.serve}
  ${done(r)?'&#10003;':''}<br><span class="k">${r.swingvision_type}
@@ -101,8 +116,11 @@ document.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{rate=+b.dataset.
 const n=document.getElementById('notes');n.onchange=()=>save('notes',n.value);
 n.onkeydown=e=>{if(e.key=='Enter')n.blur()};
 document.onkeydown=e=>{if(e.target==n)return;const k=e.key;
- if(k=='i')save('in_out','in');else if(k=='o')save('in_out','out');
- else if(k=='n')save('in_out','net');
+ const keys={i:['in_out','in'],o:['in_out','out'],n:['in_out','net'],l:['in_out','let'],
+  d:['side','deuce'],a:['side','ad'],f:['serve_type','flat'],s:['serve_type','slice'],
+  c:['serve_type','kick'],t:['aim','t'],b:['aim','body'],w:['aim','wide'],
+  g:['miss','long'],e:['miss','wide']};
+ if(keys[k])save(...keys[k]);
  else if(k=='1'||k=='2')save('first_second',k);
  else if(k=='ArrowDown'||k=='j')show(cur+1);else if(k=='ArrowUp'||k=='k')show(cur-1);
  else if(k==' '){v.paused?v.play():v.pause()}
@@ -117,6 +135,7 @@ def main() -> None:
     p.add_argument("csv", type=Path)
     p.add_argument("video", type=Path)
     p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--clips", type=Path, help="clip folder; default label_clips/ beside the CSV")
     a = p.parse_args()
     lock = threading.Lock()
 
@@ -127,7 +146,7 @@ def main() -> None:
                 r.setdefault(f, "")
         return rows
 
-    clips = a.csv.parent / "label_clips"
+    clips = a.clips or a.csv.parent / "label_clips"
     clips.mkdir(exist_ok=True)
     for r in read():
         out = clips / f"serve{r['serve']}.mp4"
