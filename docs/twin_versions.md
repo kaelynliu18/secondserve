@@ -290,3 +290,23 @@ give (last time both raised it). The wrist drop is 4.7 SE. The knee drop is 1.6 
 direction, but five seeds cannot tell it from noise. "More than the noise" was never given a
 number, and none is chosen here after seeing the result. Not measured: contributions by body
 part, held-out serves, other top speeds and curvature (decision 023 asks for those).
+
+## Player twins on all 23 labelled SwingVision serves (2026-12-23)
+
+v9 3D fit, v8 twin recipe, 56.7 kg. Day 1 (3:37 PM recording, navy top, automatic court,
+`--at-baseline`) serves 1-8 and day 2 serves 14-15 built at ed6db70; day 2 serves 1-13 reused from
+b6bd1d5 (later commits change only off-by-default options). All clean. Scored with
+`scripts/twin_metrics.py`.
+
+| Measure | Median | Range |
+| --- | --- | --- |
+| 3D serve vs video, px | 5.8 | 3.9 to 13.9 |
+| Twin follows 3D, deg | 4.8 | 2.9 to 12.6 |
+| Twin vs video, px | 16.4 | 9.3 to 64.9 |
+| Wobble, joints deg / pelvis mm | 0.89 / 1.5 | 0.58 to 2.07 / 1.0 to 2.5 |
+| Finished | 21 of 23 | |
+
+Not finished: day 1 serve 6 fell at 93% of the serve; day 2 serve 15 fell at 30% (its 3D fit is
+also the worst, 13.9 px, and serve 14 next at 11.5 px: both serves the finder missed and were added
+by eye). Without those two, twin vs video is 9.3 to 23.2 px, median 16.1. Racket speeds at 30 fps
+are not compared (the video holds about one frame in the last 30 ms before contact).
