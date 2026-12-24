@@ -35,8 +35,8 @@ the commit it came from.
 **Video to 3D, against lab motion capture (row 1).** A real phone video has no ground truth, so
 the 3D fit is measured on public lab serves (Bath tennis serve dataset, marker motion capture).
 Each serve is seen through a simulated phone behind the server, with 6 px detector noise and 3%
-wild detections. Joint position error over the whole serve: **29.9 mm mean** over 5 serves held
-out of the serve prior (28.2 to 31.7 mm). This is a best case: the true camera and limb lengths
+wild detections. Joint position error over the whole serve: **29.9 mm mean** over 5 serves (28.2 to
+31.7 mm); on the 4 serves never used for tuning, 28.2 to 30.9 mm. This is a best case: the true camera and limb lengths
 are given.
 
 **Physics twin, against the lab recording (rows 8 and 9).** The twin serves on its own under
