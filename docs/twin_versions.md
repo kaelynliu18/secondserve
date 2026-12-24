@@ -307,6 +307,6 @@ b6bd1d5 (later commits change only off-by-default options). All clean. Scored wi
 | Finished | 21 of 23 | |
 
 Not finished: day 1 serve 6 fell at 93% of the serve; day 2 serve 15 fell at 30% (its 3D fit is
-also the worst, 13.9 px, and serve 14 next at 11.5 px: both serves the finder missed and were added
-by eye). Without those two, twin vs video is 9.3 to 23.2 px, median 16.1. Racket speeds at 30 fps
+also the worst, 13.9 px; serve 14 is next at 11.5 px and is the worst finished twin, 39.7 px). The 21
+that finished: twin vs video 9.3 to 39.7 px, median 16.4; without serve 14, 9.3 to 23.2. Racket speeds at 30 fps
 are not compared (the video holds about one frame in the last 30 ms before contact).
