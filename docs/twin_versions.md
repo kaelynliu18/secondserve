@@ -310,3 +310,20 @@ Not finished: day 1 serve 6 fell at 93% of the serve; day 2 serve 15 fell at 30%
 also the worst, 13.9 px; serve 14 is next at 11.5 px and is the worst finished twin, 39.7 px). The 21
 that finished: twin vs video 9.3 to 39.7 px, median 16.4; without serve 14, 9.3 to 23.2. Racket speeds at 30 fps
 are not compared (the video holds about one frame in the last 30 ms before contact).
+
+### Knee settled with ten seeds (2026-12-24)
+
+Pass bar set before these runs, by the user: a drop of at least 2 SE. Seeds 5-9 added for the
+control and the knee (code unchanged since 17f3eb2; later commits are docs only).
+
+| Arm | Racket speed at contact, m/s (mean, SD, 10 seeds) | Change vs control |
+| --- | --- | --- |
+| Control | 30.60, 0.70 | |
+| Knee dip halved | 29.50, 0.65 | -1.10 (SE 0.30), -3.6%, 3.6 SE |
+
+Per seed (5-9): control 30.33 30.42 32.00 30.46 30.99; knee 29.63 29.67 29.48 28.89 29.70. All
+finish, none fall; knees within 0.6 deg of the limit, grip within 0.2 deg.
+
+**Passed on serve 39: both levers lower speed beyond 2 SE** (wrist -5.9% at 4.7 SE over 5
+seeds). This matches Girard et al. 2007 on the knee in direction only; size not compared. Not
+yet run: held-out serves, other top speeds and curvature (decision 023), the player's serves.

@@ -55,9 +55,9 @@ serve has a 3D fit and a twin, each scored against the video it came from:
 Details: `docs/twin_versions.md`. The player's footage and overlays stay local.
 
 **What-ifs (active work).** Known-answer test on lab serve 39: limiting a joint should cost
-racket speed. Holding the wrist lowers it by 5.9%, which is 4.7 standard errors over 5 seeds,
-so it passes. Halving the knee bend lowers it by 2.8%, which is not yet clear of seed noise.
-The ranking is not claimed until both pass.
+racket speed. Holding the wrist lowers it by 5.9% (4.7 standard errors, 5 seeds); halving the
+knee bend lowers it by 3.6% (3.6 standard errors, 10 seeds). Both pass the 2-standard-error bar.
+Not yet run on other serves, so no ranking is claimed yet.
 
 ## How to run
 
