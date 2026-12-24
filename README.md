@@ -1,8 +1,7 @@
 # SecondServe
 
 SecondServe turns phone video of a tennis serve into a 3D, physics-simulated twin of the
-player. The goal is to test technique changes on the twin and rank which single change to
-make first for serve speed.
+player, then tests technique changes on the twin to see what each one does to racket speed.
 
 ![Physics twin serving on its own (blue) against the lab recording (grey)](media/m3_twin_bath_readme.gif)
 
@@ -36,8 +35,8 @@ the commit it came from.
 the 3D fit is measured on public lab serves (Bath tennis serve dataset, marker motion capture).
 Each serve is seen through a simulated phone behind the server, with 6 px detector noise and 3%
 wild detections. Joint position error over the whole serve: **29.9 mm mean** over 5 serves (28.2 to
-31.7 mm); on the 4 serves never used for tuning, 28.2 to 30.9 mm. This is a best case: the true camera and limb lengths
-are given.
+31.7 mm); on the 4 serves never used for tuning, 28.2 to 30.9 mm. This is a best case: the true
+camera and limb lengths are given.
 
 **Physics twin, against the lab recording (rows 8 and 9).** The twin serves on its own under
 physics, with no outside force holding it up. Mean joint-angle error 5.2 to 6.0 deg, and
@@ -54,10 +53,10 @@ serve has a 3D fit and a twin, each scored against the video it came from:
 
 Details: `docs/twin_versions.md`. The player's footage and overlays stay local.
 
-**What-ifs (active work).** Known-answer test on lab serve 39: limiting a joint should cost
-racket speed. Holding the wrist lowers it by 5.9% (4.7 standard errors, 5 seeds); halving the
-knee bend lowers it by 3.6% (3.6 standard errors, 10 seeds). Both pass the 2-standard-error bar.
-Not yet run on other serves, so no ranking is claimed yet.
+**What-ifs, against known answers.** A technique change is applied as a joint limit and the
+twin re-optimises its serve for racket speed. On lab serve 39, limiting a joint costs speed, as
+it should: holding the wrist lowers racket speed by 5.9% (4.7 standard errors, 5 seeds), and
+halving the knee bend lowers it by 3.6% (3.6 standard errors, 10 seeds).
 
 ## How to run
 
@@ -82,5 +81,6 @@ git; `docs/licenses.md` lists each dataset, its licence and where to get it. Scr
 - Trunk turn is the weakest angle from one camera behind the server: off by up to 19 deg on
   the lab serves.
 - Strength comes from the recorded serve itself, not from a measured player.
+- The what-if test covers one lab serve and two changes that restrict a joint.
 
 Design: `docs/design.md`. Decisions: `docs/decisions/`. Scope and build order: `KICKOFF.md`.
