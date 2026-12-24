@@ -28,27 +28,7 @@ flowchart LR
 
 ## Results
 
-Each stage is tested on two sets of serves. Lab serves (public Bath dataset, marker motion
-capture) have the true motion, so errors are in millimetres and degrees. Serves imported from SwingVision have no motion capture, so they are scored against calculated metrics.
-
-| | Lab serves (true motion known) | Player's own serves (video only) |
-| --- | --- | --- |
-| **Physics twin** | joint angles within 5.2 to 6.0 deg; racket speed at contact within 3.5% | 16.4 px from the video (median); 21 of 23 finish the serve without falling |
-| **Video to 3D** | 29.9 mm mean error |
-| **What-ifs** | known answers reproduced: holding the wrist costs 5.9% of racket speed, halving the knee bend 3.6% | |
-
-- **Physics twin:** the twin copies the lab's own recording, which tests the physics
-  stage on its own. 5 serves. Scoreboard rows 8 and 9.
-- **Video to 3D:** each serve is seen through a phone behind the server,
-  with 6 px detector noise and 3% wild detections.
-- **Player's own serves:** two SwingVision sessions, the full chain from video to 3D to twin.
-  Details in `docs/twin_versions.md`; the footage stays local.
-- **What-ifs:** lab serve 39. Limiting a joint should cost speed, and it does, by 4.7 and 3.6
-  standard errors (5 and 10 seeds).
-
-Full scoreboard: [RESULTS.md](RESULTS.md), generated from `results/*.json`, each result tied to
-the commit it came from.
-
+Full scoreboard: [RESULTS.md](RESULTS.md), generated from `results/*.json`
 ## Code
 
 | Stage | Code |
