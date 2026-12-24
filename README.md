@@ -1,51 +1,86 @@
 # SecondServe
 
-SecondServe turns phone video of a tennis serve into a physics-based digital twin of the
-player, simulates candidate technique changes under the player's own strength limits, and
-says which single change to make first for a goal, starting with ball speed. The output that
-matters is the ranking: "fix this first". Capstone project; see `docs/design.md` for the full
-design and `KICKOFF.md` for scope and build order.
+SecondServe turns phone video of a tennis serve into a 3D, physics-simulated twin of the
+player. The goal is to test technique changes on the twin and rank which single change to
+make first for serve speed.
 
-## Status
+![Physics twin serving on its own (blue) against the lab recording (grey)](media/m3_twin_bath_readme.gif)
 
-- M0 scaffold, M1 public data: passed. M2 physics body: closed as not met (pelvis residual
-  0.16-0.48 BW against a 0.10 BW target; decisions 009, 010).
-- M3 tracking and ball: passed (closed 2026-10-13, follow-up 2026-10-16). A personal
-  physics body reproduces a public tennis serve (Bath) with no outside help, tracked by
-  direct optimisation (decision 016) toward a grounded copy of the recording with a
-  smoothness cost (decision 018). Serve: the whole serve, no fall, 5.1 deg mean joint error
-  (target 5), arm chain on the recording's timing; racket-head speed at contact 12% low
-  (target 5%), with the hips about 40 deg under-rotated at contact. The same settings,
-  untuned, take the validation pitch (Driveline) from 7.2 to 4.5 deg. The analytic ball model
-  is joined to the simulated racket. Renders show the twin as an SMPL-X body hologram.
-- M4 phone capture (in progress): one phone from behind, the SwingVision spot (decision 021,
-  replacing two phones). On held-out lab serves with known truth the one-phone 3D fit is
-  25-32 mm (two phones 13 mm). On the player's own SwingVision clip, 12 of 13 serves match the
-  video within 9.7-13.1 px; her physics twin (v7, `docs/twin_versions.md`) finishes the serve
-  at 4.8 deg with human-level strength, and v6 settings finish 4 more serves. Open: the twin
-  under-copies the sideways trunk tilt in the drive, so its arms lag the video.
-- Next: fix the twin's trunk tracking, then M5, the what-if engine.
+## Pipeline
 
-## Scoreboard
+```mermaid
+flowchart LR
+  A[Phone video<br/>one camera behind the server] --> B[Court calibration<br/>OpenCV line detection + homography]
+  A --> C[Detection<br/>YOLOX person + racket,<br/>RTMW 133 keypoints, ONNX Runtime]
+  B --> D[Whole-serve 3D fit<br/>sparse Gauss-Newton]
+  C --> D
+  D --> E[Physics twin<br/>MuJoCo body, windowed CMA-ES<br/>under the player's own strength]
+  E --> F[Ball model<br/>racket-ball impact]
+  E --> G[What-ifs<br/>technique change as a joint limit,<br/>re-optimise for racket speed]
+```
 
-The current scoreboard is in [RESULTS.md](RESULTS.md), generated from `results/*.json`.
-Rows 8 and 9 (M3) are measured; the rest are "not yet measured".
+| Stage | Code |
+| --- | --- |
+| Court calibration | `packages/capture/court.py` |
+| Person, racket and keypoint detection | `packages/perception/` |
+| 3D fit | `packages/kinematics/`, `scripts/fit_real_serve.py` |
+| Physics twin | `packages/sim/`, `scripts/optimise_clip.py` |
+| What-ifs | `packages/whatif/` |
 
-## Latest demo clip
+## Results
 
-`media/m3_twin_bath.gif`: the serve twin (blue stick figure: simulated joint centres) against the recording (grey).
-The player's own twin drawn on her video (`media/archive/twin_overlay_v7.gif`) stays local:
-it is her footage. Index of clips: `media/README.md`.
+Full scoreboard: [RESULTS.md](RESULTS.md), generated from `results/*.json`. Each result records
+the commit it came from.
+
+**Video to 3D, against lab motion capture (row 1).** A real phone video has no ground truth, so
+the 3D fit is measured on public lab serves (Bath tennis serve dataset, marker motion capture).
+Each serve is seen through a simulated phone behind the server, with 6 px detector noise and 3%
+wild detections. Joint position error over the whole serve: **29.9 mm mean** over 5 serves held
+out of the serve prior (28.2 to 31.7 mm). This is a best case: the true camera and limb lengths
+are given.
+
+**Physics twin, against the lab recording (rows 8 and 9).** The twin serves on its own under
+physics, with no outside force holding it up. Mean joint-angle error 5.2 to 6.0 deg, and
+racket-head speed at contact within 3.5% (mean absolute error), over the same 5 serves.
+
+**Player's own serves.** 23 serves from SwingVision screen recordings, from two sessions. Every
+serve has a 3D fit and a twin, each scored against the video it came from:
+
+| Measure | Median over 23 serves |
+| --- | --- |
+| 3D fit vs video (reprojection) | 5.8 px |
+| Twin vs video, under physics | 16.4 px |
+| Twin finishes the serve without falling | 21 of 23 |
+
+Details: `docs/twin_versions.md`. The player's footage and overlays stay local.
+
+**What-ifs (active work).** Known-answer test on lab serve 39: limiting a joint should cost
+racket speed. Holding the wrist lowers it by 5.9%, which is 4.7 standard errors over 5 seeds,
+so it passes. Halving the knee bend lowers it by 2.8%, which is not yet clear of seed noise.
+The ranking is not claimed until both pass.
 
 ## How to run
 
 Requires macOS or Linux, [uv](https://docs.astral.sh/uv/) and `make`. uv installs Python 3.11
-itself.
+itself. Everything runs on a laptop CPU.
 
 ```
-make check     # install the locked environment, lint, run tests, verify the scoreboard
-make results   # regenerate RESULTS.md after adding results/*.json
+make check     # fresh clone: install the locked environment, lint, test, verify the scoreboard
+make fit3d     # video to 3D on 5 lab serves, writes scoreboard row 1 (about 6 min a serve)
+make twin      # physics twins of the same serves, rows 8 and 9 (hours on a CPU)
+make results   # regenerate RESULTS.md
 ```
 
-Datasets and session recordings live in `data/` and are not in git. `docs/licenses.md` lists
-each dataset and where to get it.
+`fit3d` and `twin` need the Bath dataset in `data/public/`. Datasets and recordings are not in
+git; `docs/licenses.md` lists each dataset, its licence and where to get it. Script index:
+`scripts/README.md`.
+
+## Limits
+
+- 30 fps phone video holds about one frame in the last 30 ms before contact, so the player's
+  racket and ball speed are not measured from it.
+- Trunk turn is the weakest angle from one camera behind the server: off by up to 19 deg on
+  the lab serves.
+- Strength comes from the recorded serve itself, not from a measured player.
+
+Design: `docs/design.md`. Decisions: `docs/decisions/`. Scope and build order: `KICKOFF.md`.
