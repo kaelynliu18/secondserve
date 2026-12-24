@@ -265,3 +265,28 @@ optimiser cannot act on it (recording 0.3). A contribution is not a counterfactu
 does not predict the speed with the grip held. Also unresolved: right knee strength 566 N m,
 8 N m/kg; pelvis still dips to 0.833 m under the knee lever (control 0.785, recording 0.764). The
 twin also reaches its speed differently from the recording: shoulder_z 8.8 vs 12.6 m/s.
+
+## What-if known-answer test, grip held firm, five seeds (2026-12-23, commit 17f3eb2)
+
+Same set-up as the 2026-11-05 test (lab serve 39, anatomical body, own-need fading strength, speed
+weight 0.02, contact -1.0 s to +0.1 s), plus the grip held firm on the recording (`firm_keys`:
+20x strength, no speed fade, 16 Hz feedback). Recording 30.93 m/s. All 15 runs finish, none fall,
+all at a clean commit.
+
+| Arm | Racket speed at contact, m/s (mean, SD) | Change vs control | Joint error, deg |
+| --- | --- | --- | --- |
+| Control | 30.35, 0.68 | | 7.03 to 7.18 |
+| Knee dip halved | 29.52, 0.92 | -0.84 (SE 0.51), -2.8% | 8.13 to 8.88 |
+| Wrist held between start and contact angles | 28.56, 0.51 | -1.80 (SE 0.38), -5.9% | 6.93 to 7.45 |
+
+Per seed (0-4): control 30.43 30.78 29.69 29.66 31.21; knee 29.98 30.48 29.63 29.47 28.02;
+wrist 28.62 27.92 29.16 28.19 28.90.
+
+Grip now within 0.2 deg of the recording on every run (was the main substitute last time).
+Limits held on all 10 lever runs: knees within 0.8 deg, wrist within 2.5 deg.
+
+**Wrist passes; knee not settled.** Both levers now lower speed, the direction the known answers
+give (last time both raised it). The wrist drop is 4.7 SE. The knee drop is 1.6 SE: the right
+direction, but five seeds cannot tell it from noise. "More than the noise" was never given a
+number, and none is chosen here after seeing the result. Not measured: contributions by body
+part, held-out serves, other top speeds and curvature (decision 023 asks for those).
