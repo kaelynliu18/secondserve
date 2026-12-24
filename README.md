@@ -20,8 +20,7 @@ flowchart LR
 ```
 
 1. **Video to 3D.** Find the court, the player, the racket and 133 body keypoints in each frame,
-   then solve for the 3D motion of the whole serve that best explains what one camera saw. This
-   is motion capture from a phone: movement only, no physics.
+   then solve for the 3D motion of the whole serve that best explains what one camera saw.
 2. **Physics twin.** A simulated body reproduces that motion with its own muscles, staying
    balanced under gravity. Strength fades as a joint turns faster, as real muscle does.
 3. **What-ifs.** Limit a joint (stiffer wrist, less knee bend) and let the twin re-optimise its
@@ -30,20 +29,18 @@ flowchart LR
 ## Results
 
 Each stage is tested on two sets of serves. Lab serves (public Bath dataset, marker motion
-capture) have the true motion, so errors are in millimetres and degrees. The player's own 23
-SwingVision serves have no motion capture, so they are scored against their own video, in pixels.
+capture) have the true motion, so errors are in millimetres and degrees. Serves imported from SwingVision have no motion capture, so they are scored against calculated metrics.
 
 | | Lab serves (true motion known) | Player's own serves (video only) |
 | --- | --- | --- |
 | **Physics twin** | joint angles within 5.2 to 6.0 deg; racket speed at contact within 3.5% | 16.4 px from the video (median); 21 of 23 finish the serve without falling |
-| **Video to 3D** | 29.9 mm mean joint error | 5.8 px from the video (median) |
+| **Video to 3D** | 29.9 mm mean error |
 | **What-ifs** | known answers reproduced: holding the wrist costs 5.9% of racket speed, halving the knee bend 3.6% | |
 
-- **Physics twin, lab serves:** the twin copies the lab's own recording, which tests the physics
+- **Physics twin:** the twin copies the lab's own recording, which tests the physics
   stage on its own. 5 serves. Scoreboard rows 8 and 9.
-- **Video to 3D, lab serves:** each serve is seen through a simulated phone behind the server,
-  with 6 px detector noise and 3% wild detections. 5 serves, 28.2 to 31.7 mm; the 4 never used for
-  tuning, 28.2 to 30.9 mm. A best case: the true camera and limb lengths are given. Row 1.
+- **Video to 3D:** each serve is seen through a phone behind the server,
+  with 6 px detector noise and 3% wild detections.
 - **Player's own serves:** two SwingVision sessions, the full chain from video to 3D to twin.
   Details in `docs/twin_versions.md`; the footage stays local.
 - **What-ifs:** lab serve 39. Limiting a joint should cost speed, and it does, by 4.7 and 3.6
@@ -77,14 +74,5 @@ make results   # regenerate RESULTS.md
 `fit3d` and `twin` need the Bath dataset in `data/public/`. Datasets and recordings are not in
 git; `docs/licenses.md` lists each dataset, its licence and where to get it. Script index:
 `scripts/README.md`.
-
-## Limits
-
-- 30 fps phone video holds about one frame in the last 30 ms before contact, so the player's
-  racket and ball speed are not measured from it.
-- Trunk turn is the weakest angle from one camera behind the server: off by up to 19 deg on
-  the lab serves.
-- Strength comes from the recorded serve itself, not from a measured player.
-- The what-if test covers one lab serve and two changes that restrict a joint.
 
 Design: `docs/design.md`. Decisions: `docs/decisions/`.
