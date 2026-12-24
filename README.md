@@ -1,62 +1,66 @@
 # SecondServe
 
-SecondServe turns phone video of a tennis serve into a 3D, physics-simulated twin of the
-player, then tests technique changes on the twin to see what each one does to racket speed.
+SecondServe builds a physics-simulated twin of a tennis player from one phone video of their
+serve. The twin is a MuJoCo body with weight, joint limits and the player's own strength, and it
+serves on its own under physics, with no outside force holding it up. Because it obeys physics,
+you can change its technique and see what happens to racket speed.
 
 ![Physics twin serving on its own (blue) against the lab recording (grey)](media/m3_twin_bath_readme.gif)
 
-## Pipeline
+## How it works
 
 ```mermaid
 flowchart LR
   A[Phone video<br/>one camera behind the server] --> B[Court calibration<br/>OpenCV line detection + homography]
   A --> C[Detection<br/>YOLOX person + racket,<br/>RTMW 133 keypoints, ONNX Runtime]
-  B --> D[Whole-serve 3D fit<br/>sparse Gauss-Newton]
+  B --> D[Video to 3D<br/>whole-serve sparse Gauss-Newton fit]
   C --> D
   D --> E[Physics twin<br/>MuJoCo body, windowed CMA-ES<br/>under the player's own strength]
-  E --> F[Ball model<br/>racket-ball impact]
-  E --> G[What-ifs<br/>technique change as a joint limit,<br/>re-optimise for racket speed]
+  E --> F[What-ifs<br/>technique change as a joint limit,<br/>re-optimise for racket speed]
 ```
+
+1. **Video to 3D.** Find the court, the player, the racket and 133 body keypoints in each frame,
+   then solve for the 3D motion of the whole serve that best explains what one camera saw. This
+   is motion capture from a phone: movement only, no physics.
+2. **Physics twin.** A simulated body reproduces that motion with its own muscles, staying
+   balanced under gravity. Strength fades as a joint turns faster, as real muscle does.
+3. **What-ifs.** Limit a joint (stiffer wrist, less knee bend) and let the twin re-optimise its
+   serve for racket speed.
+
+## Results
+
+Each stage is tested on two sets of serves. Lab serves (public Bath dataset, marker motion
+capture) have the true motion, so errors are in millimetres and degrees. The player's own 23
+SwingVision serves have no motion capture, so they are scored against their own video, in pixels.
+
+| | Lab serves (true motion known) | Player's own serves (video only) |
+| --- | --- | --- |
+| **Physics twin** | joint angles within 5.2 to 6.0 deg; racket speed at contact within 3.5% | 16.4 px from the video (median); 21 of 23 finish the serve without falling |
+| **Video to 3D** | 29.9 mm mean joint error | 5.8 px from the video (median) |
+| **What-ifs** | known answers reproduced: holding the wrist costs 5.9% of racket speed, halving the knee bend 3.6% | |
+
+- **Physics twin, lab serves:** the twin copies the lab's own recording, which tests the physics
+  stage on its own. 5 serves. Scoreboard rows 8 and 9.
+- **Video to 3D, lab serves:** each serve is seen through a simulated phone behind the server,
+  with 6 px detector noise and 3% wild detections. 5 serves, 28.2 to 31.7 mm; the 4 never used for
+  tuning, 28.2 to 30.9 mm. A best case: the true camera and limb lengths are given. Row 1.
+- **Player's own serves:** two SwingVision sessions, the full chain from video to 3D to twin.
+  Details in `docs/twin_versions.md`; the footage stays local.
+- **What-ifs:** lab serve 39. Limiting a joint should cost speed, and it does, by 4.7 and 3.6
+  standard errors (5 and 10 seeds).
+
+Full scoreboard: [RESULTS.md](RESULTS.md), generated from `results/*.json`, each result tied to
+the commit it came from.
+
+## Code
 
 | Stage | Code |
 | --- | --- |
 | Court calibration | `packages/capture/court.py` |
 | Person, racket and keypoint detection | `packages/perception/` |
-| 3D fit | `packages/kinematics/`, `scripts/fit_real_serve.py` |
+| Video to 3D | `packages/kinematics/`, `scripts/fit_real_serve.py` |
 | Physics twin | `packages/sim/`, `scripts/optimise_clip.py` |
 | What-ifs | `packages/whatif/` |
-
-## Results
-
-Full scoreboard: [RESULTS.md](RESULTS.md), generated from `results/*.json`. Each result records
-the commit it came from.
-
-**Video to 3D, against lab motion capture (row 1).** A real phone video has no ground truth, so
-the 3D fit is measured on public lab serves (Bath tennis serve dataset, marker motion capture).
-Each serve is seen through a simulated phone behind the server, with 6 px detector noise and 3%
-wild detections. Joint position error over the whole serve: **29.9 mm mean** over 5 serves (28.2 to
-31.7 mm); on the 4 serves never used for tuning, 28.2 to 30.9 mm. This is a best case: the true
-camera and limb lengths are given.
-
-**Physics twin, against the lab recording (rows 8 and 9).** The twin serves on its own under
-physics, with no outside force holding it up. Mean joint-angle error 5.2 to 6.0 deg, and
-racket-head speed at contact within 3.5% (mean absolute error), over the same 5 serves.
-
-**Player's own serves.** 23 serves from SwingVision screen recordings, from two sessions. Every
-serve has a 3D fit and a twin, each scored against the video it came from:
-
-| Measure | Median over 23 serves |
-| --- | --- |
-| 3D fit vs video (reprojection) | 5.8 px |
-| Twin vs video, under physics | 16.4 px |
-| Twin finishes the serve without falling | 21 of 23 |
-
-Details: `docs/twin_versions.md`. The player's footage and overlays stay local.
-
-**What-ifs, against known answers.** A technique change is applied as a joint limit and the
-twin re-optimises its serve for racket speed. On lab serve 39, limiting a joint costs speed, as
-it should: holding the wrist lowers racket speed by 5.9% (4.7 standard errors, 5 seeds), and
-halving the knee bend lowers it by 3.6% (3.6 standard errors, 10 seeds).
 
 ## How to run
 
@@ -83,4 +87,4 @@ git; `docs/licenses.md` lists each dataset, its licence and where to get it. Scr
 - Strength comes from the recorded serve itself, not from a measured player.
 - The what-if test covers one lab serve and two changes that restrict a joint.
 
-Design: `docs/design.md`. Decisions: `docs/decisions/`. Scope and build order: `KICKOFF.md`.
+Design: `docs/design.md`. Decisions: `docs/decisions/`.
