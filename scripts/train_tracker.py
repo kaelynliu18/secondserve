@@ -22,8 +22,8 @@ import numpy as np
 import torch
 
 from secondserve.paths import REPO_ROOT
-from secondserve.sim.clips import Clip, bath_clip, driveline_clip
-from secondserve.sim.env import EnvConfig, TrackingEnv
+from secondserve.sim.clips import Clip, load_clip, make_env
+from secondserve.sim.env import EnvConfig, TrackingEnv, parse_env
 from secondserve.sim.ppo import ActorCritic, PPOConfig, RunningNorm, train
 from secondserve.sim.tracking import joint_angle_error, point_speed
 
@@ -51,53 +51,6 @@ CONFIGS = {
         hidden=(512, 256),
     ),  # fmt: skip
 }
-
-
-def load_clip(spec: str) -> Clip:
-    """`bath:39`, `driveline:1031_2`; optional fields pick the sole and its contact
-    dimension, and the sole calibration (`extremes` or `standing`, see `foot_contacts`), e.g.
-    `bath:39:box:4` or `driveline:1031_2:spheres:3:standing` (defaults: spheres, 3, extremes).
-    A trailing `:anat` builds the body with anatomical limb joints (decision 019), e.g.
-    `bath:39:anat`. A field `h1.626` scales a Bath body and motion to that standing height
-    in metres (a first personal body for a filmed player), e.g. `bath:39:anat:h1.626`."""
-    if spec.startswith("real:"):  # real:<npz from fit_real_serve.py>[:m56.7][:s0.2]
-        from secondserve.sim.clips import real_clip
-
-        path, *opts = spec[5:].split(":")
-        num = {o[0]: float(o[1:]) for o in opts if o[:1] in "ms" and o[1:2].isdigit()}
-        return real_clip(path, mass_kg=num.get("m"), strength_after_contact_s=num.get("s"))
-    kind, ident, *rest = spec.split(":")
-    anatomical = "anat" in rest
-    height = next((float(r[1:]) for r in rest if r.startswith("h") and r[1:2].isdigit()), None)
-    rest = [r for r in rest if r != "anat" and not (r.startswith("h") and r[1:2].isdigit())]
-    sole = rest[0] if rest else "spheres"
-    condim = int(rest[1]) if len(rest) > 1 else 3
-    calib = rest[2] if len(rest) > 2 else "extremes"
-    if kind == "bath":
-        return bath_clip(int(ident), sole, condim, calib, anatomical, height)
-    if kind == "driveline":
-        return driveline_clip(ident, sole, condim, calib, anatomical)
-    raise ValueError(f"unknown clip kind {kind!r}")
-
-
-def make_env(seed: int, spec: str, env_kw: dict | None = None) -> TrackingEnv:
-    c = load_clip(spec)
-    return TrackingEnv(c.sim, c.ref, c.end_points, config=EnvConfig(**(env_kw or {})), seed=seed)
-
-
-def parse_env(items: list[str]) -> dict:
-    """`key=value` pairs -> EnvConfig overrides; values parsed as JSON (true, 2.0, ...),
-    and `root_bandwidth_hz=2` becomes root_bandwidth = 2 pi x 2 rad/s."""
-    out = {}
-    for item in items:
-        key, val = item.split("=", 1)
-        v = json.loads(val)
-        if key == "root_bandwidth_hz":
-            key, v = "root_bandwidth", 2 * np.pi * v
-        if key not in EnvConfig.__dataclass_fields__:
-            raise SystemExit(f"unknown EnvConfig field {key!r}")
-        out[key] = v
-    return out
 
 
 def evaluate(

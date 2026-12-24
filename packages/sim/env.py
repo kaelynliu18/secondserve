@@ -25,6 +25,7 @@ World frame, metres, seconds, radians.
 from __future__ import annotations
 
 import copy
+import json
 from dataclasses import dataclass, field
 
 import mujoco
@@ -117,6 +118,14 @@ class EnvConfig:
     # recording. The grip is a racket held in the hand, not a muscle; with offsets a speed reward
     # spun it for 6 of its 10.6 m/s gain (Bath 39, 2026-11-04).
     frozen_action_keys: tuple[str, ...] = ()
+    # Dofs held firm on the recording (name contains any key): the optimiser cannot move them
+    # and their ceilings are multiplied by `firm_scale`, with no speed fade, so they follow the
+    # recorded motion and add nothing it does not. For the grip in what-ifs: limiting one joint
+    # let the racket pivot in the hand make up 1.8-3.1 m/s it never makes in the recording
+    # (Bath 39, 2026-11-05). A modelling choice, not a strength measurement.
+    firm_keys: tuple[str, ...] = ()
+    firm_scale: float = 20.0
+    firm_bandwidth: float = 2 * np.pi * 16  # rad/s: feedback on firm dofs, past the swing's speed
     # Diagnostic only, not a strength model: multiply the ceilings of the dofs whose names
     # contain any of `strength_test_keys` (all dofs when empty) by `strength_test_scale`,
     # after `own_need_margin`. Stance stiffness is left as it was, so only strength changes.
@@ -175,8 +184,13 @@ class TrackingEnv:
         names = dof_names(model)
         self.root = np.array([n.startswith("root_") for n in names])
         self.joint_dofs = np.where(~self.root)[0]
-        keys = self.cfg.frozen_action_keys
+        keys = tuple(self.cfg.frozen_action_keys) + tuple(self.cfg.firm_keys)
         self._frozen = np.array([any(k in n for k in keys) for n in names], dtype=bool)
+        fk = self.cfg.firm_keys
+        self._firm = np.array(
+            [bool(fk) and any(k in n for k in fk) and not n.startswith("root_") for n in names],
+            dtype=bool,
+        )  # joint dofs only: the pelvis has no motor to hold it
         self.act_dof = np.array([names.index(model.actuator(i).name) for i in range(model.nu)])
         self.ceiling = np.array([np.abs(model.actuator_gear[i, :3]).max() for i in range(model.nu)])
         self.substeps = max(1, round(1.0 / (self.cfg.control_hz * model.opt.timestep)))
@@ -208,6 +222,13 @@ class TrackingEnv:
             scale = np.where(pick, self.cfg.strength_test_scale, 1.0)
             self.m.actuator_gear[:, :3] *= scale[:, None]
             self.ceiling = self.ceiling * scale
+        if self.cfg.firm_keys:
+            firm = np.array([any(k in names[i] for k in self.cfg.firm_keys) for i in self.act_dof])
+            scale = np.where(firm, self.cfg.firm_scale, 1.0)
+            self.m.actuator_gear[:, :3] *= scale[:, None]
+            self.ceiling = self.ceiling * scale
+            if self.cfg.speed_strength:  # a firm hold does not fade with speed
+                self.omega_0 = np.where(firm, 1e6, self.omega_0)
         self._damp0 = self.m.dof_damping[self._stiff] - self._c  # damping without the spring's
         self._leg = np.array([
             n[0] if n[:2] in ("r_", "l_") and any(k in n for k in self.cfg.stance_leg_keys)
@@ -525,6 +546,9 @@ class TrackingEnv:
             wr = self.cfg.root_bandwidth
             if wr is not None:  # softer pelvis feedback: stiff root demands swamped the legs
                 fb[self.root] = wr * wr * e[self.root] + 2 * wr * (v_r - self.d.qvel)[self.root]
+            if self._firm.any():  # stiff hold on the recording: a slow loop let the racket pivot
+                wf, f_ = self.cfg.firm_bandwidth, self._firm
+                fb[f_] = wf * wf * e[f_] + 2 * wf * (v_r - self.d.qvel)[f_]
             self.d.qacc[:] = a_r + fb
             mujoco.mj_inverse(self.m, self.d)
             tau = self.d.qfrc_inverse.copy()
@@ -637,3 +661,18 @@ class TrackingEnv:
             up, lin, ang, d.qpos[7:], d.qvel[self.joint_dofs], err[self.joint_dofs], root_err,
             err[3:6],  # root rotation error, already in the pelvis frame
         ]).astype(np.float32)  # fmt: skip
+
+
+def parse_env(items: list[str]) -> dict:
+    """`key=value` pairs -> EnvConfig overrides; values parsed as JSON (true, 2.0, ...),
+    and `root_bandwidth_hz=2` becomes root_bandwidth = 2 pi x 2 rad/s."""
+    out = {}
+    for item in items:
+        key, val = item.split("=", 1)
+        v = json.loads(val)
+        if key == "root_bandwidth_hz":
+            key, v = "root_bandwidth", 2 * np.pi * v
+        if key not in EnvConfig.__dataclass_fields__:
+            raise SystemExit(f"unknown EnvConfig field {key!r}")
+        out[key] = v
+    return out

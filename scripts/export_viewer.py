@@ -18,7 +18,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 import render_twin as rt  # noqa: E402
 from overlay_twin import interp_q  # noqa: E402
-from train_tracker import load_clip  # noqa: E402
+
+from secondserve.sim.clips import load_clip  # noqa: E402
 
 
 def main() -> None:

@@ -20,11 +20,11 @@ from scipy.signal import butter, filtfilt
 sys.path.insert(0, str(Path(__file__).parent))
 from m4_synthetic_fit import detector_keypoints  # noqa: E402
 from overlay_twin import interp_q  # noqa: E402
-from train_tracker import load_clip  # noqa: E402
 
 from secondserve.kinematics.cameras import Camera  # noqa: E402
 from secondserve.kinematics.multiview import keypoint_positions  # noqa: E402
 from secondserve.perception.keypoints2d import WHOLEBODY  # noqa: E402
+from secondserve.sim.clips import load_clip  # noqa: E402
 
 
 def wobble(m, t, q):

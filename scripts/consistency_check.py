@@ -28,9 +28,8 @@ import numpy as np  # noqa: E402
 from scipy.signal import butter, filtfilt  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parent))
-from train_tracker import load_clip  # noqa: E402
-
 from secondserve.paths import MEDIA_DIR  # noqa: E402
+from secondserve.sim.clips import load_clip  # noqa: E402
 from secondserve.sim.env import EnvConfig, G, TrackingEnv  # noqa: E402
 
 

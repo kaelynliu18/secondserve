@@ -33,8 +33,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parent))
-from train_tracker import load_clip  # noqa: E402
-
 from secondserve.capture.calibration import calibrate_from_body, height_lengths  # noqa: E402
 from secondserve.kinematics.cameras import look_at  # noqa: E402
 from secondserve.kinematics.multiview import (  # noqa: E402
@@ -48,6 +46,7 @@ from secondserve.kinematics.multiview import (  # noqa: E402
     project_all,
 )
 from secondserve.paths import MEDIA_DIR  # noqa: E402
+from secondserve.sim.clips import load_clip  # noqa: E402
 
 FPS = 240.0
 
@@ -300,6 +299,11 @@ def main() -> None:
     )
     p.add_argument("--save", default=None, help="save t, fitted and true qpos (npz)")
     p.add_argument(
+        "--result",
+        action="store_true",
+        help="record MPJPE on scoreboard row 1 (needs --view behind, the decision 021 test)",
+    )
+    p.add_argument(
         "--fps",
         type=float,
         default=FPS,
@@ -447,6 +451,21 @@ def main() -> None:
     sf, st = serve_measures(clip, res.qpos, t), serve_measures(clip, q_true, t)
     for k in sf:
         print(f"  {k:24s} fit {sf[k]:7.3f}  true {st[k]:7.3f}  error {sf[k] - st[k]:+.3f}")
+    if a.result:
+        if a.view != "behind":
+            raise SystemExit("--result records the one-phone-behind test only")
+        from secondserve.results import write_result
+
+        diff = {k: sf[k] - st[k] for k in sf}
+        note = (
+            f"one virtual 1080p phone behind and above the server (SwingVision spot), "
+            f"{a.fps:.0f} fps, {a.px:g} px noise, {a.outliers * 100:g}% wild detections; "
+            f"whole-serve fit, floor {a.floor:g} px/m, serve prior {a.serve_prior:g} px/rad "
+            f"(serves {a.prior_serves}), physics {a.physics:g}, start from the prior; best case: "
+            f"true camera and limb lengths; trunk turn {diff['trunk_turn_range_deg']:+.1f} deg, "
+            f"deepest knee {diff['deepest_knee_bend_deg']:+.1f} deg (decision 021)"
+        )
+        write_result(1, "MPJPE, one phone behind", a.clip, mpjpe, "mm", notes=note)
     print(
         f"M4 synthetic bar (under 1 deg): every joint {'PASS' if rms < 1.0 else 'FAIL'} "
         f"({rms:.2f}); trunk as one unit {'PASS' if rms_seen < 1.0 else 'FAIL'} ({rms_seen:.2f})"

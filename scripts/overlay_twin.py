@@ -23,13 +23,13 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).parent))
 from m4_synthetic_fit import detector_keypoints  # noqa: E402
-from train_tracker import load_clip  # noqa: E402
 
 from secondserve.capture.video import iter_frames  # noqa: E402
 from secondserve.kinematics.cameras import Camera  # noqa: E402
 from secondserve.kinematics.multiview import keypoint_positions  # noqa: E402
 from secondserve.paths import MEDIA_DIR  # noqa: E402
 from secondserve.perception.keypoints2d import WHOLEBODY  # noqa: E402
+from secondserve.sim.clips import load_clip  # noqa: E402
 
 PAIRS = [("l_shoulder", "r_shoulder"), ("l_hip", "r_hip"), ("l_shoulder", "l_hip"),
          ("r_shoulder", "r_hip"), ("l_shoulder", "l_elbow"), ("l_elbow", "l_wrist"),

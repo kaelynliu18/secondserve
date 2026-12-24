@@ -10,6 +10,7 @@ versions stay in the git history).
 | `m2_residual_1031_2_ik.png` | M2 body | Physics check of a personal body: ground force the recorded motion needs against the force plates |
 | `m3_consistency_bath.png` | M3 data check | The recorded serve needs outside force no body can make during the jump: the data, not the twin, is at fault there |
 | `m3_twin_bath.gif` | M3 twin | The twin (blue stick figure: simulated joint centres) serving on its own against the recording (grey) |
+| `m3_twin_bath_readme.gif` | M3 twin | README demo: the twin (blue) serving lab serve 39 under fading strength against the recording (grey) |
 | `m4_input_views.png` | M4 input | What the two phones see: the 2D points the 3D fit takes, exact and with realistic noise |
 | `m4_detector_check.png` | M4 joint finder | RTMW's detected joints (blue) against the true joints (grey circles) on a rendered body |
 | `m4_synthetic_fit.png` | M4 3D fit | Two virtual phones: joint error per joint and over the serve |
